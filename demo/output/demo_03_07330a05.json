@@ -1,0 +1,142 @@
+{
+  "result_id": "959554be",
+  "idea": "Small gearbox housing with two nylon gears for a desktop robot arm",
+  "design": {
+    "design_id": "07330a05",
+    "title": "Small Gearbox Housing With Two Nylon",
+    "natural_language_idea": "Small gearbox housing with two nylon gears for a desktop robot arm",
+    "summary": "Generative design for: Small gearbox housing with two nylon gears for a desktop robot arm",
+    "complexity": "advanced",
+    "components": [
+      {
+        "name": "Primary Body",
+        "description": "Main structural body derived from: Small gearbox housing with two nylon gears for a desktop robot arm",
+        "dimensions_mm": {
+          "length": 100.0,
+          "width": 80.0,
+          "height": 40.0
+        },
+        "material": "Nylon",
+        "process": "FDM 3D Printing",
+        "quantity": 1,
+        "printable": true,
+        "assembly_order": 1
+      },
+      {
+        "name": "Lid / Cover",
+        "description": "Matching lid or cover plate",
+        "dimensions_mm": {
+          "length": 95.0,
+          "width": 76.0,
+          "height": 6.0
+        },
+        "material": "Nylon",
+        "process": "FDM 3D Printing",
+        "quantity": 1,
+        "printable": true,
+        "assembly_order": 2
+      },
+      {
+        "name": "Drive Gear",
+        "description": "Functional gear or wheel element",
+        "dimensions_mm": {
+          "diameter": 16.0,
+          "height": 8.0
+        },
+        "material": "Nylon",
+        "process": "FDM 3D Printing",
+        "quantity": 2,
+        "printable": true,
+        "assembly_order": 3
+      },
+      {
+        "name": "Internal Tray",
+        "description": "Internal organizational tray or PCB mount",
+        "dimensions_mm": {
+          "length": 85.0,
+          "width": 68.0,
+          "height": 3.0
+        },
+        "material": "Nylon",
+        "process": "FDM 3D Printing",
+        "quantity": 1,
+        "printable": true,
+        "assembly_order": 2
+      }
+    ],
+    "overall_dimensions_mm": {
+      "length": 100.0,
+      "width": 80.0,
+      "height": 40.0
+    },
+    "estimated_print_time_hours": 11.37,
+    "estimated_total_cost_usd": 9.82,
+    "design_notes": [
+      "Primary material inferred: Nylon",
+      "Complexity assessed as: advanced",
+      "This is a generative prototype design — engineering validation required before physical production.",
+      "Cloud Dynasty Infinity Fabricator does not replace professional engineering sign-off."
+    ],
+    "created_at": "2026-12-19T06:34:59.979886"
+  },
+  "simulation": {
+    "structural_integrity_score": 0.75,
+    "thermal_risk": "low",
+    "stress_hotspots": [],
+    "recommendations": [
+      "Perform detailed FEA before load-bearing use."
+    ],
+    "simulation_confidence": 0.72
+  },
+  "plan": {
+    "plan_id": "bd214f1d",
+    "design_id": "07330a05",
+    "materials": [
+      {
+        "material": "Nylon",
+        "quantity_grams": 163.7,
+        "estimated_cost_usd": 9.82,
+        "supplier_hint": "Local filament / stock supplier",
+        "notes": "Approx. for all Nylon components"
+      }
+    ],
+    "process_sequence": [
+      "1. Finalize CAD models from design specification",
+      "2. Slice printable components (0.2 mm layer height recommended for prototypes)",
+      "3. Prepare build plate / fixtures",
+      "4. Execute additive or subtractive manufacturing per component",
+      "5. Post-process (support removal, sanding, annealing if required)",
+      "6. Assemble according to assembly_order",
+      "7. Perform quality checks and functional test"
+    ],
+    "gcode_hints": [
+      "Layer height: 0.2 mm",
+      "Infill: 20–40% depending on strength needs",
+      "Walls: 3–4 perimeters",
+      "Supports: tree or normal as geometry requires",
+      "Bed temperature: material-dependent (PLA ~60°C)"
+    ],
+    "robotic_instructions": [
+      "If robotic arm available: pick-and-place components by assembly_order",
+      "Use force-limited end-effector for delicate parts",
+      "Vision verification of fit before permanent fastening"
+    ],
+    "estimated_total_time_hours": 13.4,
+    "estimated_total_cost_usd": 14.82,
+    "safety_notes": [
+      "Wear appropriate PPE for the chosen process",
+      "Ensure adequate ventilation for FDM/SLA",
+      "Verify machine calibration before long prints",
+      "Never leave unattended high-temperature processes unattended without monitoring"
+    ],
+    "quality_checks": [
+      "Dimensional check against design_mm tolerances (±0.3 mm typical for FDM)",
+      "Visual inspection for layer adhesion and warping",
+      "Functional fit test of mating parts",
+      "Load test only after engineering review for structural parts"
+    ]
+  },
+  "status": "ready_for_fabrication",
+  "brand": "Cloud Dynasty — Infinity Fabricator",
+  "generated_at": "2026-12-19T06:34:59.980070"
+}
