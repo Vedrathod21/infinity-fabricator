@@ -23,6 +23,8 @@ import {
 } from '../src/lib/exporters.ts';
 import { exportPdfReport } from '../src/lib/pdfExporter.ts';
 import { exportXlsxWorkbook } from '../src/lib/xlsxExporter.ts';
+import { exportDocxReport } from '../src/lib/docxExporter.ts';
+import { validateGcode } from '../src/lib/gcodeValidator.ts';
 import { refineDesign } from '../src/lib/refinement.ts';
 import { buildThreeMfArchive } from '../src/lib/threeMfExporter.ts';
 import { buildOpenApiSpec } from '../src/lib/openapi.ts';
@@ -205,6 +207,31 @@ test('context-aware design refinement updates dimensions, wall thickness, and ma
   assert.equal(refined.design.components[0].material, MaterialType.ALUMINUM);
   assert.equal(refined.design.components[0].cad?.wall_thickness_mm, 4.5);
   assert.ok(changes.length >= 3);
+});
+
+test('DOCX report exporter produces valid Word OOXML package', () => {
+  const r = engine.fabricate('Aluminum mounting plate 100mm x 80mm x 10mm');
+  r.design.title = 'Plate <A> & B';
+  const docx = exportDocxReport(r);
+  const view = new DataView(docx.buffer, docx.byteOffset, docx.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50, 'DOCX local header missing');
+  assert.equal(view.getUint32(docx.byteLength - 22, true), 0x06054b50, 'DOCX EOCD missing');
+  assert.equal(view.getUint16(docx.byteLength - 12, true), 3, 'Expected 3 DOCX entries');
+  const txt = new TextDecoder('utf-8').decode(docx);
+  assert.ok(txt.includes('word/document.xml'));
+  assert.ok(txt.includes('Plate &lt;A&gt; &amp; B'), 'DOCX title must be XML-escaped');
+});
+
+test('G-code validator flags out-of-envelope moves and unsafe temperatures', () => {
+  const desktop = DEFAULT_MACHINE_PROFILES.find((m) => m.id === 'fdm_desktop_250')!;
+  const safe = validateGcode('G21\nG90\nG28\nM104 S210\nG1 X50 Y50 Z10', desktop);
+  assert.equal(safe.safe_to_preview, true);
+  assert.equal(safe.has_mm_units, true);
+  assert.equal(safe.has_homing, true);
+
+  const unsafe = validateGcode('G21\nG90\nM109 S360\nG1 X300 Y50 Z10', desktop);
+  assert.equal(unsafe.safe_to_preview, false);
+  assert.ok(unsafe.errors.length >= 2);
 });
 
 console.log(`\nALL ${passed} AUTOMATED TESTS PASSED`);

@@ -345,7 +345,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${item.design.design_id}_${format === 'pdf' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : 'package'}.${ext}`;
+      link.download = `${item.design.design_id}_${format === 'pdf' || format === 'docx' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : 'package'}.${ext}`;
       document.body.appendChild(link);
       link.click();
       link.remove();

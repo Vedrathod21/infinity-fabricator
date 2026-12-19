@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from '../lib/machines.ts';
 import { calculateCostBreakdown } from '../lib/engineeringPhysics.ts';
+import { validateGcode } from '../lib/gcodeValidator.ts';
 import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from '../lib/integrations.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
-export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'dxf' | 'svg' | 'pdf';
+export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'docx' | 'dxf' | 'svg' | 'pdf';
 
 interface ManufacturingViewProps {
   result: FabricationResult;
@@ -26,6 +27,10 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
   const cost = useMemo(
     () => calculateCostBreakdown(result, machine.hourly_rate_usd),
     [result, machine.hourly_rate_usd],
+  );
+  const gcodeCheck = useMemo(
+    () => validateGcode(plan.gcode_preview ?? '', machine),
+    [plan.gcode_preview, machine],
   );
 
   return (
@@ -80,6 +85,13 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             Excel XLSX
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(result, 'docx')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            DOCX
           </button>
           <button
             type="button"
@@ -249,11 +261,22 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
             </span>
           </div>
           <pre
-            className="mt-3 max-h-[300px] overflow-auto rounded-lg bg-[#05080f] p-4 text-xs leading-6 text-[#b7c5dc]"
+            className="mt-3 max-h-[260px] overflow-auto rounded-lg bg-[#05080f] p-4 text-xs leading-6 text-[#b7c5dc]"
             style={{ fontFamily: 'var(--font-mono)' }}
           >
             {plan.gcode_preview ?? '; No toolpath preview generated.'}
           </pre>
+          <div className="mt-3 border-t border-[#1c2840] pt-3 text-xs space-y-1">
+            <p className={gcodeCheck.safe_to_preview ? 'text-[#C8A96B]' : 'text-red-300'}>
+              {gcodeCheck.safe_to_preview
+                ? `Safety check passed for preview (${gcodeCheck.line_count} lines · G21=${gcodeCheck.has_mm_units ? 'yes' : 'no'} · G90=${gcodeCheck.has_absolute_mode ? 'yes' : 'no'} · G28=${gcodeCheck.has_homing ? 'yes' : 'no'})`
+                : `Safety check flagged ${gcodeCheck.errors.length} error(s)`}
+            </p>
+            {gcodeCheck.errors.map((e) => (
+              <p key={e} className="text-red-300">• {e}</p>
+            ))}
+            <p className="text-[#8394b0]">{gcodeCheck.warnings[gcodeCheck.warnings.length - 1]}</p>
+          </div>
         </div>
       </section>
 

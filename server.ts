@@ -15,6 +15,8 @@ import {
 } from './src/lib/exporters.ts';
 import { exportPdfReport } from './src/lib/pdfExporter.ts';
 import { exportXlsxWorkbook } from './src/lib/xlsxExporter.ts';
+import { exportDocxReport } from './src/lib/docxExporter.ts';
+import { validateGcode } from './src/lib/gcodeValidator.ts';
 import { refineDesign } from './src/lib/refinement.ts';
 import { buildOpenApiSpec } from './src/lib/openapi.ts';
 import { fabricateWithGemini } from './src/lib/gemini.ts';
@@ -318,6 +320,16 @@ function sendExport(res: express.Response, format: string, found: FabricationRes
     res.send(Buffer.from(xlsxBytes));
     return true;
   }
+  if (format === 'docx') {
+    const docxBytes = exportDocxReport(found);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_report.docx"`);
+    res.send(Buffer.from(docxBytes));
+    return true;
+  }
   if (format === 'gcode') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${designId}_toolpath.gcode"`);
@@ -386,6 +398,20 @@ api.post('/refine', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to refine design.' });
   }
+});
+
+api.post('/validate-gcode', (req, res) => {
+  if (!checkRateLimit(req, res, 40)) return;
+  const gcode = typeof req.body?.gcode === 'string' ? req.body.gcode.slice(0, 200_000) : '';
+  if (!gcode.trim()) {
+    res.status(400).json({ error: 'G-code text is required.' });
+    return;
+  }
+  const machineId = typeof req.body?.machineId === 'string' ? req.body.machineId : undefined;
+  const machine = machineId
+    ? DEFAULT_MACHINE_PROFILES.find((m) => m.id === machineId)
+    : undefined;
+  res.json(validateGcode(gcode, machine));
 });
 
 api.delete('/history/:id', (req, res) => {
