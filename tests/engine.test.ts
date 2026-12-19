@@ -21,6 +21,9 @@ import {
   exportMarkdown,
   exportSvgDrawing,
 } from '../src/lib/exporters.ts';
+import { exportPdfReport } from '../src/lib/pdfExporter.ts';
+import { buildThreeMfArchive } from '../src/lib/threeMfExporter.ts';
+import { buildOpenApiSpec } from '../src/lib/openapi.ts';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -124,6 +127,48 @@ test('all exporters produce valid non-empty formats (incl. DXF, SVG, CSV formula
   const svg = exportSvgDrawing(r);
   assert.ok(svg.startsWith('<?xml') && svg.includes('<svg') && svg.includes('TOP VIEW'));
   assert.ok(!svg.includes('<script>'), 'SVG title should be XML-escaped');
+});
+
+test('PDF 1.4 engineering report exporter produces valid document structure', () => {
+  const r = engine.fabricate('Weatherproof PETG IoT enclosure 140mm x 95mm x 55mm with lid');
+  r.design.title = 'Enclosure (Rev A) \\ Test';
+  const pdf = exportPdfReport(r);
+  const text = new TextDecoder('latin1').decode(pdf);
+  assert.ok(text.startsWith('%PDF-1.4\n'));
+  assert.ok(text.includes('xref\n'));
+  assert.ok(text.includes('startxref\n'));
+  assert.ok(text.trimEnd().endsWith('%%EOF'));
+  assert.ok(text.includes('NOT CERTIFIED FOR PRODUCTION'));
+  assert.ok(pdf.byteLength > 1800);
+});
+
+test('3MF archive exporter produces valid PKZIP STORE package with CRC32 and OPCXML', () => {
+  const archive = buildThreeMfArchive('Test <Cube>', [
+    {
+      name: 'Cube',
+      vertices: [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0],
+      triangles: [0, 1, 2, 0, 2, 3],
+    },
+  ]);
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50, 'Local file header signature missing');
+  const eocdSig = view.getUint32(archive.byteLength - 22, true);
+  assert.equal(eocdSig, 0x06054b50, 'End of central directory signature missing');
+  assert.equal(view.getUint16(archive.byteLength - 12, true), 3, 'Expected 3 archive entries');
+  const asText = new TextDecoder('utf-8').decode(archive);
+  assert.ok(asText.includes('[Content_Types].xml'));
+  assert.ok(asText.includes('3D/3dmodel.model'));
+  assert.ok(asText.includes('Test &lt;Cube&gt;'), '3MF title should be XML-escaped');
+});
+
+test('OpenAPI 3.1 spec exposes core /api/v1 routes', () => {
+  const spec = buildOpenApiSpec();
+  assert.equal(spec.openapi, '3.1.0');
+  assert.ok('/fabricate' in spec.paths);
+  assert.ok('/fabricate/ai' in spec.paths);
+  assert.ok('/export/{format}' in spec.paths);
+  assert.ok('/results/{id}/analyze' in spec.paths);
+  assert.ok('/openapi.json' in spec.paths);
 });
 
 console.log(`\nALL ${passed} AUTOMATED TESTS PASSED`);

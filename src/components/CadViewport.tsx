@@ -17,8 +17,10 @@ import {
   createCadMaterialLibrary,
 } from '../lib/cadMaterials.ts';
 import type { MaterialLibrary, ViewportRenderMode } from '../lib/cadMaterials.ts';
-import { buildFabricationAssembly } from '../lib/cadBuilder.ts';
+import { buildFabricationAssembly, MM_TO_SCENE } from '../lib/cadBuilder.ts';
 import type { BuiltAssembly } from '../lib/cadBuilder.ts';
+import { buildThreeMfArchive } from '../lib/threeMfExporter.ts';
+import type { MeshTriangleSet } from '../lib/threeMfExporter.ts';
 
 interface CadViewportProps {
   result: FabricationResult;
@@ -86,7 +88,7 @@ export default function CadViewport({
   const sceneApiRef = useRef<{
     rebuild: (res: FabricationResult, mode: ViewportRenderMode, sel: number | null) => void;
     setCameraPreset: (preset: CameraPreset) => void;
-    exportMesh: (format: 'stl' | 'obj' | 'glb', onlySelected: boolean) => void;
+    exportMesh: (format: 'stl' | 'obj' | 'glb' | '3mf', onlySelected: boolean) => void;
     requestRender: () => void;
   } | null>(null);
 
@@ -334,7 +336,7 @@ export default function CadViewport({
       }
     }
 
-    function exportMesh(format: 'stl' | 'obj' | 'glb', onlySelected: boolean) {
+    function exportMesh(format: 'stl' | 'obj' | 'glb' | '3mf', onlySelected: boolean) {
       if (!currentAssembly) return;
       let targetObj: THREE.Object3D = currentAssembly.root;
       let suffix = 'assembly';
@@ -363,6 +365,44 @@ export default function CadViewport({
         triggerDownload(
           new Blob([objText], { type: 'text/plain;charset=utf-8' }),
           `${id}_${suffix}.obj`,
+        );
+      } else if (format === '3mf') {
+        targetObj.updateMatrixWorld(true);
+        const scaleMm = 1 / MM_TO_SCENE;
+        const meshSets: MeshTriangleSet[] = [];
+        const tmp = new THREE.Vector3();
+        targetObj.traverse((node) => {
+          if (!(node instanceof THREE.Mesh)) return;
+          const geom = node.geometry as THREE.BufferGeometry;
+          const posAttr = geom.getAttribute('position');
+          if (!posAttr) return;
+          const vertices: number[] = [];
+          for (let i = 0; i < posAttr.count; i++) {
+            tmp.fromBufferAttribute(posAttr, i).applyMatrix4(node.matrixWorld);
+            // Right-handed Y-up (Three.js) to Z-up (slicer build plate) in millimeters
+            vertices.push(tmp.x * scaleMm, -tmp.z * scaleMm, tmp.y * scaleMm);
+          }
+          const triangles: number[] = [];
+          const index = geom.getIndex();
+          if (index) {
+            for (let i = 0; i < index.count; i++) triangles.push(index.getX(i));
+          } else {
+            for (let i = 0; i < posAttr.count; i++) triangles.push(i);
+          }
+          if (triangles.length >= 3) {
+            meshSets.push({
+              name: node.name || `Component_${meshSets.length + 1}`,
+              vertices,
+              triangles,
+            });
+          }
+        });
+        const archive = buildThreeMfArchive(activeResult.design.title, meshSets);
+        const copy = new Uint8Array(archive.byteLength);
+        copy.set(archive);
+        triggerDownload(
+          new Blob([copy], { type: 'model/3mf' }),
+          `${id}_${suffix}.3mf`,
         );
       } else {
         const exporter = new GLTFExporter();
@@ -663,6 +703,14 @@ export default function CadViewport({
               >
                 <Download className="h-3 w-3" />
                 OBJ
+              </button>
+              <button
+                type="button"
+                onClick={() => sceneApiRef.current?.exportMesh('3mf', false)}
+                className="inline-flex items-center gap-1 rounded border border-[#2b3f66] bg-[#10192b] px-2.5 py-1 text-[11px] font-medium text-[#c2cde0] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3 w-3" />
+                3MF
               </button>
               <button
                 type="button"

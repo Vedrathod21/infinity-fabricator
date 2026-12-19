@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { Trash2, ArrowUpRight, Copy, Upload, Download } from 'lucide-react';
+import { Trash2, ArrowUpRight, Copy, Upload, Download, Scale } from 'lucide-react';
+import { calculateCostBreakdown, runAnalyticalEvaluation } from '../lib/engineeringPhysics.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
 interface LibraryViewProps {
@@ -21,8 +22,25 @@ export default function LibraryView({
 }: LibraryViewProps) {
   const [materialFilter, setMaterialFilter] = useState<string>('All');
   const [search, setSearch] = useState('');
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const toggleCompare = (id: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
+  };
+
+  const compared = useMemo(
+    () =>
+      compareIds
+        .map((id) => history.find((item) => item.design.design_id === id))
+        .filter((item): item is FabricationResult => Boolean(item)),
+    [compareIds, history],
+  );
 
   const materials = useMemo(() => {
     const set = new Set<string>();
@@ -170,6 +188,65 @@ export default function LibraryView({
         ))}
       </div>
 
+      {compared.length === 2 && (() => {
+        const [a, b] = compared;
+        const aa = runAnalyticalEvaluation(a);
+        const ab = runAnalyticalEvaluation(b);
+        const ca = calculateCostBreakdown(a);
+        const cb = calculateCostBreakdown(b);
+        const rows: Array<[string, string, string]> = [
+          ['Primary Material', a.design.components[0]?.material ?? '-', b.design.components[0]?.material ?? '-'],
+          ['Components', String(a.design.components.length), String(b.design.components.length)],
+          [
+            'Dimensions (mm)',
+            `${(a.design.overall_dimensions_mm.length ?? 0).toFixed(0)}×${(a.design.overall_dimensions_mm.width ?? 0).toFixed(0)}×${(a.design.overall_dimensions_mm.height ?? 0).toFixed(0)}`,
+            `${(b.design.overall_dimensions_mm.length ?? 0).toFixed(0)}×${(b.design.overall_dimensions_mm.width ?? 0).toFixed(0)}×${(b.design.overall_dimensions_mm.height ?? 0).toFixed(0)}`,
+          ],
+          ['Est. Unit Cost', `$${ca.unit_total_usd.toFixed(2)}`, `$${cb.unit_total_usd.toFixed(2)}`],
+          ['Build Time', `${a.plan.estimated_total_time_hours.toFixed(1)} h`, `${b.plan.estimated_total_time_hours.toFixed(1)} h`],
+          ['Energy Est.', `${ca.energy_kwh_est} kWh`, `${cb.energy_kwh_est} kWh`],
+          ['Safety Factor (est.)', `${aa.factor_of_safety.toFixed(2)}×`, `${ab.factor_of_safety.toFixed(2)}×`],
+          ['Thermal Margin', `${aa.thermal_margin_c} °C`, `${ab.thermal_margin_c} °C`],
+          ['DFA Score', `${aa.dfa_score}/100`, `${ab.dfa_score}/100`],
+        ];
+        return (
+          <section className="rounded-xl border border-[#C8A96B]/45 bg-[#0b1120] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-[#f1f4fa]">Side-by-Side Design Comparison</h3>
+              <button
+                type="button"
+                onClick={() => setCompareIds([])}
+                className="text-xs text-[#C8A96B] hover:underline"
+              >
+                Clear comparison
+              </button>
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm tabular-nums">
+                <thead className="border-b border-[#1c2840] text-xs text-[#8394b0]">
+                  <tr>
+                    <th className="py-2 pr-4 font-medium">Metric</th>
+                    <th className="py-2 pr-4 font-medium text-[#f1f4fa]">{a.design.title}</th>
+                    <th className="py-2 font-medium text-[#f1f4fa]">{b.design.title}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#162034]" style={{ fontFamily: 'var(--font-mono)' }}>
+                  {rows.map(([label, va, vb]) => (
+                    <tr key={label}>
+                      <td className="py-2 pr-4 text-xs text-[#98a8c2]" style={{ fontFamily: 'var(--font-sans)' }}>
+                        {label}
+                      </td>
+                      <td className="py-2 pr-4 text-xs text-[#dce2ee]">{va}</td>
+                      <td className="py-2 text-xs text-[#C8A96B]">{vb}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
+
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-12 text-center text-sm text-[#8394b0]">
           No designs match your current filter.
@@ -178,6 +255,7 @@ export default function LibraryView({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((item) => {
             const isActive = item.design.design_id === activeId;
+            const isCompared = compareIds.includes(item.design.design_id);
             const mat = item.design.components[0]?.material ?? 'PLA';
             return (
               <article
@@ -209,6 +287,19 @@ export default function LibraryView({
                     {item.design.components.length} parts · ${item.plan.estimated_total_cost_usd.toFixed(2)}
                   </span>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare(item.design.design_id)}
+                      aria-label={`Compare ${item.design.title}`}
+                      title="Select for side-by-side comparison"
+                      className={`rounded-md p-1.5 transition ${
+                        isCompared
+                          ? 'bg-[#C8A96B]/20 text-[#C8A96B]'
+                          : 'text-[#7f8fa8] hover:bg-[#1a2640] hover:text-white'
+                      }`}
+                    >
+                      <Scale className="h-4 w-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onDuplicate(item)}

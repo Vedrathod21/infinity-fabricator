@@ -10,6 +10,7 @@ import CadViewport from './components/CadViewport.tsx';
 import SimulationView from './components/SimulationView.tsx';
 import MaterialsView from './components/MaterialsView.tsx';
 import ManufacturingView from './components/ManufacturingView.tsx';
+import type { ExportFormat } from './components/ManufacturingView.tsx';
 import LibraryView from './components/LibraryView.tsx';
 
 type NavSection = 'studio' | 'simulation' | 'materials' | 'manufacturing' | 'library';
@@ -327,16 +328,29 @@ export default function App() {
     });
   }
 
-  function handleExport(
-    id: string,
-    format: 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'dxf' | 'svg',
-  ) {
-    const link = document.createElement('a');
-    link.href = `/api/v1/results/${encodeURIComponent(id)}/export/${format}`;
-    link.download = '';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  async function handleExport(item: FabricationResult, format: ExportFormat) {
+    try {
+      const res = await fetch(`/api/v1/export/${format}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      });
+      if (!res.ok) {
+        throw new Error(`Export failed (${res.status}).`);
+      }
+      const blob = await res.blob();
+      const ext = format === 'md' ? 'md' : format === 'txt' ? 'txt' : format;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${item.design.design_id}_${format === 'pdf' ? 'report' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : 'package'}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to export file.');
+    }
   }
 
   const navItems: Array<{ id: NavSection; label: string }> = [
@@ -783,7 +797,11 @@ export default function App() {
         )}
 
         {activeNav === 'manufacturing' && selected && (
-          <ManufacturingView result={selected} onExport={handleExport} />
+          <ManufacturingView
+            result={selected}
+            aiConfigured={aiConfigured}
+            onExport={(item, format) => void handleExport(item, format)}
+          />
         )}
 
         {activeNav === 'library' && (

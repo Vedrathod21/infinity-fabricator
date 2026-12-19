@@ -13,6 +13,8 @@ import {
   exportMarkdown,
   exportSvgDrawing,
 } from './src/lib/exporters.ts';
+import { exportPdfReport } from './src/lib/pdfExporter.ts';
+import { buildOpenApiSpec } from './src/lib/openapi.ts';
 import { fabricateWithGemini } from './src/lib/gemini.ts';
 import {
   MATERIAL_DATABASE,
@@ -25,6 +27,7 @@ import { generateOptimizationAlternatives, applyOptimizationVariant } from './sr
 import { analyzeRequirements } from './src/lib/requirements.ts';
 import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from './src/lib/integrations.ts';
 import { BRAND, TAGLINE, VERSION } from './src/lib/models.ts';
+import type { FabricationResult } from './src/lib/models.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,6 +46,14 @@ function checkRateLimit(req: express.Request, res: express.Response, maxPerMin =
   const key = req.ip || 'local';
   const now = Date.now();
   const windowStart = now - 60_000;
+  // Prune stale buckets when map grows large to keep memory bounded
+  if (rateBuckets.size > 500) {
+    for (const [k, stamps] of rateBuckets) {
+      const alive = stamps.filter((t) => t > windowStart);
+      if (alive.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, alive);
+    }
+  }
   const recent = (rateBuckets.get(key) ?? []).filter((t) => t > windowStart);
   if (recent.length >= maxPerMin) {
     res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment and try again.' });
@@ -80,6 +91,10 @@ api.get('/version', (_req, res) => {
     integrations: EXTERNAL_INTEGRATIONS,
     agents: MULTI_AGENT_PIPELINE,
   });
+});
+
+api.get('/openapi.json', (_req, res) => {
+  res.json(buildOpenApiSpec());
 });
 
 api.get('/demos', (_req, res) => {
@@ -245,6 +260,79 @@ api.post('/fabricate/ai', async (req, res) => {
   }
 });
 
+function sendExport(res: express.Response, format: string, found: FabricationResult): boolean {
+  const designId = safeId(found.design.design_id) || 'design';
+
+  if (format === 'json') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_result.json"`);
+    res.send(exportJson(found));
+    return true;
+  }
+  if (format === 'md' || format === 'markdown') {
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_report.md"`);
+    res.send(exportMarkdown(found));
+    return true;
+  }
+  if (format === 'txt' || format === 'mfg') {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_manufacturing.txt"`);
+    res.send(exportManufacturingSummary(found));
+    return true;
+  }
+  if (format === 'csv') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_bom.csv"`);
+    res.send(exportCsvBom(found));
+    return true;
+  }
+  if (format === 'dxf') {
+    res.setHeader('Content-Type', 'application/dxf; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_drawing.dxf"`);
+    res.send(exportDxfDrawing(found));
+    return true;
+  }
+  if (format === 'svg') {
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_blueprint.svg"`);
+    res.send(exportSvgDrawing(found));
+    return true;
+  }
+  if (format === 'pdf') {
+    const pdfBytes = exportPdfReport(found);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_report.pdf"`);
+    res.send(Buffer.from(pdfBytes));
+    return true;
+  }
+  if (format === 'gcode') {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_toolpath.gcode"`);
+    res.send(exportGcode(found));
+    return true;
+  }
+  return false;
+}
+
+function isValidFabricationResult(payload: unknown): payload is FabricationResult {
+  if (!payload || typeof payload !== 'object') return false;
+  const r = payload as Partial<FabricationResult>;
+  return Boolean(
+    typeof r.design?.design_id === 'string' &&
+      typeof r.design?.title === 'string' &&
+      Array.isArray(r.design?.components) &&
+      r.design.components.length > 0 &&
+      r.design.components.length <= 40 &&
+      r.simulation &&
+      Array.isArray(r.plan?.materials) &&
+      Array.isArray(r.plan?.process_sequence) &&
+      Array.isArray(r.plan?.robotic_instructions) &&
+      Array.isArray(r.plan?.safety_notes) &&
+      Array.isArray(r.plan?.quality_checks),
+  );
+}
+
 api.get('/results/:id/export/:format', (req, res) => {
   const id = safeId(req.params.id);
   const format = String(req.params.format).toLowerCase();
@@ -255,53 +343,21 @@ api.get('/results/:id/export/:format', (req, res) => {
     res.status(404).json({ error: 'Fabrication result not found' });
     return;
   }
+  if (!sendExport(res, format, found)) {
+    res.status(400).json({ error: 'Unsupported export format.' });
+  }
+});
 
-  const designId = safeId(found.design.design_id);
-
-  if (format === 'json') {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_result.json"`);
-    res.send(exportJson(found));
+api.post('/export/:format', (req, res) => {
+  if (!checkRateLimit(req, res, 40)) return;
+  const format = String(req.params.format).toLowerCase();
+  if (!isValidFabricationResult(req.body)) {
+    res.status(400).json({ error: 'Valid fabrication package payload is required.' });
     return;
   }
-  if (format === 'md' || format === 'markdown') {
-    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_report.md"`);
-    res.send(exportMarkdown(found));
-    return;
+  if (!sendExport(res, format, req.body)) {
+    res.status(400).json({ error: 'Unsupported export format.' });
   }
-  if (format === 'txt' || format === 'mfg') {
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_manufacturing.txt"`);
-    res.send(exportManufacturingSummary(found));
-    return;
-  }
-  if (format === 'csv') {
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_bom.csv"`);
-    res.send(exportCsvBom(found));
-    return;
-  }
-  if (format === 'dxf') {
-    res.setHeader('Content-Type', 'application/dxf; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_drawing.dxf"`);
-    res.send(exportDxfDrawing(found));
-    return;
-  }
-  if (format === 'svg') {
-    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_blueprint.svg"`);
-    res.send(exportSvgDrawing(found));
-    return;
-  }
-  if (format === 'gcode') {
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${designId}_toolpath.gcode"`);
-    res.send(exportGcode(found));
-    return;
-  }
-
-  res.status(400).json({ error: 'Unsupported export format.' });
 });
 
 api.delete('/history/:id', (req, res) => {

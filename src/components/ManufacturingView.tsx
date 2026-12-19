@@ -5,12 +5,15 @@ import { calculateCostBreakdown } from '../lib/engineeringPhysics.ts';
 import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from '../lib/integrations.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
+export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'dxf' | 'svg' | 'pdf';
+
 interface ManufacturingViewProps {
   result: FabricationResult;
-  onExport: (id: string, format: 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'dxf' | 'svg') => void;
+  aiConfigured: boolean;
+  onExport: (result: FabricationResult, format: ExportFormat) => void;
 }
 
-export default function ManufacturingView({ result, onExport }: ManufacturingViewProps) {
+export default function ManufacturingView({ result, aiConfigured, onExport }: ManufacturingViewProps) {
   const { design, plan } = result;
   const designId = design.design_id;
   const [machineId, setMachineId] = useState(DEFAULT_MACHINE_PROFILES[0].id);
@@ -44,43 +47,50 @@ export default function ManufacturingView({ result, onExport }: ManufacturingVie
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onExport(designId, 'dxf')}
+            onClick={() => onExport(result, 'pdf')}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#C8A96B] px-3.5 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
+            PDF Report
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(result, 'dxf')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
             DXF
           </button>
           <button
             type="button"
-            onClick={() => onExport(designId, 'svg')}
+            onClick={() => onExport(result, 'svg')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             SVG Drawing
           </button>
           <button
             type="button"
-            onClick={() => onExport(designId, 'csv')}
+            onClick={() => onExport(result, 'csv')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             CSV BOM
           </button>
           <button
             type="button"
-            onClick={() => onExport(designId, 'gcode')}
+            onClick={() => onExport(result, 'gcode')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             G-Code
           </button>
           <button
             type="button"
-            onClick={() => onExport(designId, 'md')}
+            onClick={() => onExport(result, 'md')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             Markdown
           </button>
           <button
             type="button"
-            onClick={() => onExport(designId, 'json')}
+            onClick={() => onExport(result, 'json')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             JSON
@@ -275,6 +285,46 @@ export default function ManufacturingView({ result, onExport }: ManufacturingVie
               </li>
             ))}
           </ul>
+        </div>
+      </section>
+
+      {/* System Settings & REST API Reference */}
+      <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-base font-semibold text-[#f1f4fa]">System Settings & API Specification</h3>
+            <p className="mt-1 text-xs text-[#8fa0bc]">
+              Versioned REST endpoints mounted at <span className="text-[#dce2ee]" style={{ fontFamily: 'var(--font-mono)' }}>/api/v1</span> (with backward-compatible <span style={{ fontFamily: 'var(--font-mono)' }}>/api</span> alias).
+            </p>
+          </div>
+          <a
+            href="/api/v1/openapi.json"
+            download="infinity_fabricator_openapi.json"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            OpenAPI 3.1 JSON
+          </a>
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[#1c2840] pt-4 text-xs sm:grid-cols-3">
+          <div>
+            <p className="text-[#8394b0]">Gemini AI Engine</p>
+            <p className={`mt-1 font-medium ${aiConfigured ? 'text-[#C8A96B]' : 'text-[#dce2ee]'}`}>
+              {aiConfigured ? 'Configured via server secret' : 'Key not set — Parametric Core active'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[#8394b0]">Project Persistence</p>
+            <p className="mt-1 font-medium text-[#dce2ee]">
+              Browser local storage + JSON backup import/export
+            </p>
+          </div>
+          <div>
+            <p className="text-[#8394b0]">Rate & Safety Guards</p>
+            <p className="mt-1 font-medium text-[#dce2ee]">
+              Sliding-window API limits · No auto machine execution
+            </p>
+          </div>
         </div>
       </section>
     </div>
