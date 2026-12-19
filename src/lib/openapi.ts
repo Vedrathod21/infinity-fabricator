@@ -154,7 +154,7 @@ export function buildOpenApiSpec() {
       },
       '/results/{id}/export/{format}': {
         get: {
-          summary: 'Export a fabrication deliverable (json | md | txt | csv | dxf | svg | pdf | gcode)',
+          summary: 'Export a fabrication deliverable (json | md | txt | csv | xlsx | dxf | svg | pdf | gcode)',
           parameters: [
             { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
             { name: 'format', in: 'path', required: true, schema: { type: 'string' } },
@@ -164,9 +164,18 @@ export function buildOpenApiSpec() {
       },
       '/export/{format}': {
         post: {
-          summary: 'Export a client-edited or imported FabricationResult directly (json | md | txt | csv | dxf | svg | pdf | gcode)',
+          summary: 'Export a client-edited or imported FabricationResult directly (json | md | txt | csv | xlsx | dxf | svg | pdf | gcode)',
           parameters: [{ name: 'format', in: 'path', required: true, schema: { type: 'string' } }],
           responses: { '200': { description: 'Downloadable deliverable file' }, '400': { description: 'Invalid payload or format' } },
+        },
+      },
+      '/refine': {
+        post: {
+          summary: 'Refine an existing design using natural-language deltas (dimensions, scale, wall thickness, material)',
+          responses: {
+            '201': { description: 'Refined FabricationResult revision and list of applied changes' },
+            '400': { description: 'Invalid design payload or empty instruction' },
+          },
         },
       },
     },

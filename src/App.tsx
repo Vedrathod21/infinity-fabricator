@@ -57,6 +57,8 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedComponentIndex, setSelectedComponentIndex] = useState<number | null>(null);
   const [showParamEditor, setShowParamEditor] = useState(false);
+  const [refineText, setRefineText] = useState('');
+  const [refineNote, setRefineNote] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -343,13 +345,42 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${item.design.design_id}_${format === 'pdf' ? 'report' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : 'package'}.${ext}`;
+      link.download = `${item.design.design_id}_${format === 'pdf' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : 'package'}.${ext}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to export file.');
+    }
+  }
+
+  async function handleRefine(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || !refineText.trim()) return;
+    setError(null);
+    setRefineNote(null);
+    try {
+      const res = await fetch('/api/v1/refine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ result: selected, instruction: refineText.trim() }),
+      });
+      const data = (await res.json()) as { result?: FabricationResult; changes?: string[]; error?: string };
+      if (!res.ok || !data.result) {
+        throw new Error(data.error || 'Unable to refine design.');
+      }
+      const nextRev = data.result;
+      setHistory((prev) => {
+        const next = [nextRev, ...prev];
+        persistProjects(next);
+        return next;
+      });
+      setSelectedId(nextRev.design.design_id);
+      setRefineNote(data.changes?.join(' ') ?? 'Created new refined revision.');
+      setRefineText('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to refine design.');
     }
   }
 
@@ -676,6 +707,24 @@ export default function App() {
                         ))}
                       </select>
                     </label>
+                    <form onSubmit={(e) => void handleRefine(e)} className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2 border-t border-[#1c2840] pt-4">
+                      <input
+                        type="text"
+                        value={refineText}
+                        onChange={(e) => setRefineText(e.target.value)}
+                        placeholder='Refine active design, e.g. "20% wider in Aluminum, walls 4.5mm"'
+                        className="flex-1 min-w-[220px] rounded-md border border-[#263657] bg-[#070b14] px-3 py-1.5 text-xs text-[#eef2f9] placeholder-[#657591] focus:border-[#C8A96B] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-md border border-[#C8A96B]/60 bg-[#C8A96B]/15 px-3.5 py-1.5 text-xs font-semibold text-[#e6cc96] transition hover:bg-[#C8A96B] hover:text-[#080c15] whitespace-nowrap shrink-0"
+                      >
+                        Refine Revision
+                      </button>
+                      {refineNote && (
+                        <p className="w-full text-[11px] text-[#98a8c2]">{refineNote}</p>
+                      )}
+                    </form>
                   </section>
                 )}
 

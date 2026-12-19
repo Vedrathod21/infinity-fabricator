@@ -123,7 +123,7 @@ export default function SimulationView({
               {analytical.provenance_note}
             </p>
           </div>
-          <div className="mt-6 grid grid-cols-2 gap-6 border-t border-[#1c2840] pt-5 sm:grid-cols-4">
+          <div className="mt-6 grid grid-cols-2 gap-5 border-t border-[#1c2840] pt-5 sm:grid-cols-5">
             <div>
               <p className="text-xs text-[#8394b0]">Peak Bending Stress</p>
               <p className="mt-1 text-lg font-semibold text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
@@ -140,6 +140,12 @@ export default function SimulationView({
               <p className="text-xs text-[#8394b0]">Est. Deflection</p>
               <p className="mt-1 text-lg font-semibold text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
                 {analytical.estimated_deflection_mm} mm
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-[#8394b0]">1st Mode Vib. (Est.)</p>
+              <p className="mt-1 text-lg font-semibold text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                {analytical.natural_frequency_hz} Hz
               </p>
             </div>
             <div>

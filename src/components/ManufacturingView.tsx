@@ -5,7 +5,7 @@ import { calculateCostBreakdown } from '../lib/engineeringPhysics.ts';
 import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from '../lib/integrations.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
-export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'dxf' | 'svg' | 'pdf';
+export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'dxf' | 'svg' | 'pdf';
 
 interface ManufacturingViewProps {
   result: FabricationResult;
@@ -73,6 +73,13 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             CSV BOM
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(result, 'xlsx')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            Excel XLSX
           </button>
           <button
             type="button"

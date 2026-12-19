@@ -22,6 +22,8 @@ import {
   exportSvgDrawing,
 } from '../src/lib/exporters.ts';
 import { exportPdfReport } from '../src/lib/pdfExporter.ts';
+import { exportXlsxWorkbook } from '../src/lib/xlsxExporter.ts';
+import { refineDesign } from '../src/lib/refinement.ts';
 import { buildThreeMfArchive } from '../src/lib/threeMfExporter.ts';
 import { buildOpenApiSpec } from '../src/lib/openapi.ts';
 
@@ -167,8 +169,42 @@ test('OpenAPI 3.1 spec exposes core /api/v1 routes', () => {
   assert.ok('/fabricate' in spec.paths);
   assert.ok('/fabricate/ai' in spec.paths);
   assert.ok('/export/{format}' in spec.paths);
+  assert.ok('/refine' in spec.paths);
   assert.ok('/results/{id}/analyze' in spec.paths);
   assert.ok('/openapi.json' in spec.paths);
+});
+
+test('Excel XLSX workbook exporter produces valid multi-sheet OOXML package', () => {
+  const r = engine.fabricate('PLA sensor enclosure 120mm x 80mm x 40mm');
+  r.design.components[0].name = '=HYPERLINK("http://bad")';
+  const xlsx = exportXlsxWorkbook(r);
+  const view = new DataView(xlsx.buffer, xlsx.byteOffset, xlsx.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50, 'XLSX local header signature missing');
+  assert.equal(view.getUint32(xlsx.byteLength - 22, true), 0x06054b50, 'XLSX EOCD missing');
+  assert.equal(view.getUint16(xlsx.byteLength - 12, true), 7, 'Expected 7 OOXML entries');
+  const txt = new TextDecoder('utf-8').decode(xlsx);
+  assert.ok(txt.includes('xl/workbook.xml'));
+  assert.ok(txt.includes('xl/worksheets/sheet3.xml'));
+  assert.ok(txt.includes('&apos;=HYPERLINK('), 'Excel formula injection must be neutralized');
+});
+
+test('analytical vibration frequency scales with material stiffness', () => {
+  const pla = engine.fabricate('PLA bracket 100mm x 40mm x 20mm');
+  const alu = engine.fabricate('Aluminum bracket 100mm x 40mm x 20mm');
+  const pMetrics = runAnalyticalEvaluation(pla);
+  const aMetrics = runAnalyticalEvaluation(alu);
+  assert.ok(pMetrics.natural_frequency_hz > 0);
+  assert.ok(aMetrics.natural_frequency_hz > pMetrics.natural_frequency_hz);
+});
+
+test('context-aware design refinement updates dimensions, wall thickness, and material', () => {
+  const base = engine.fabricate('PLA storage box 100mm x 80mm x 40mm with lid');
+  const { result: refined, changes } = refineDesign(base, '25% wider in Aluminum, walls 4.5mm');
+  assert.notEqual(refined.design.design_id, base.design.design_id);
+  assert.equal(refined.design.overall_dimensions_mm.width, 100);
+  assert.equal(refined.design.components[0].material, MaterialType.ALUMINUM);
+  assert.equal(refined.design.components[0].cad?.wall_thickness_mm, 4.5);
+  assert.ok(changes.length >= 3);
 });
 
 console.log(`\nALL ${passed} AUTOMATED TESTS PASSED`);

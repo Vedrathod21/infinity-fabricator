@@ -13,6 +13,7 @@ export interface AnalyticalMetrics {
   allowable_stress_mpa: number;
   estimated_deflection_mm: number;
   factor_of_safety: number;
+  natural_frequency_hz: number;
   thermal_margin_c: number;
   specific_strength: number;
   assumed_load_n: number;
@@ -82,6 +83,20 @@ export function runAnalyticalEvaluation(
   const fos = Math.min(25, allowableStressMpa / Math.max(0.05, maxStressMpa));
   const thermalMarginC = mat.max_operating_temp_c - ambientTempC;
 
+  // First-order cantilever fundamental natural frequency:
+  // f1 = (1.875^2 / (2 * pi * L^2)) * sqrt((E * I) / (rho * A))
+  const Lm = Math.max(0.015, L / 1000);
+  const Wm = Math.max(0.008, W / 1000);
+  const hEffM = Math.max(0.002, Math.min(H, Math.max(wallMm * 2.4, H * 0.45)) / 1000);
+  const Im4 = (Wm * Math.pow(hEffM, 3)) / 12;
+  const Am2 = Wm * hEffM;
+  const EPa = mat.elastic_modulus_gpa * 1e9;
+  const rhoKgM3 = mat.density_g_cm3 * 1000;
+  const naturalFreqHz = Math.max(
+    1,
+    Math.min(50000, ((1.875 * 1.875) / (2 * Math.PI * Lm * Lm)) * Math.sqrt((EPa * Im4) / Math.max(1e-6, rhoKgM3 * Am2))),
+  );
+
   // Lightweight bounding-box overlap detection (assembly conflict check)
   const conflicts: string[] = [];
   const comps = result.design.components;
@@ -132,6 +147,7 @@ export function runAnalyticalEvaluation(
     allowable_stress_mpa: Number(allowableStressMpa.toFixed(1)),
     estimated_deflection_mm: Number(Math.min(99, deflectionMm).toFixed(3)),
     factor_of_safety: Number(fos.toFixed(2)),
+    natural_frequency_hz: Math.round(naturalFreqHz),
     thermal_margin_c: Math.round(thermalMarginC),
     specific_strength: specificStrength(mat),
     assumed_load_n: assumedLoadN,

@@ -14,6 +14,8 @@ import {
   exportSvgDrawing,
 } from './src/lib/exporters.ts';
 import { exportPdfReport } from './src/lib/pdfExporter.ts';
+import { exportXlsxWorkbook } from './src/lib/xlsxExporter.ts';
+import { refineDesign } from './src/lib/refinement.ts';
 import { buildOpenApiSpec } from './src/lib/openapi.ts';
 import { fabricateWithGemini } from './src/lib/gemini.ts';
 import {
@@ -306,6 +308,16 @@ function sendExport(res: express.Response, format: string, found: FabricationRes
     res.send(Buffer.from(pdfBytes));
     return true;
   }
+  if (format === 'xlsx') {
+    const xlsxBytes = exportXlsxWorkbook(found);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_workbook.xlsx"`);
+    res.send(Buffer.from(xlsxBytes));
+    return true;
+  }
   if (format === 'gcode') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${designId}_toolpath.gcode"`);
@@ -357,6 +369,22 @@ api.post('/export/:format', (req, res) => {
   }
   if (!sendExport(res, format, req.body)) {
     res.status(400).json({ error: 'Unsupported export format.' });
+  }
+});
+
+api.post('/refine', (req, res) => {
+  if (!checkRateLimit(req, res, 40)) return;
+  const { result, instruction } = req.body ?? {};
+  if (!isValidFabricationResult(result) || typeof instruction !== 'string' || !instruction.trim()) {
+    res.status(400).json({ error: 'A valid design and refinement instruction are required.' });
+    return;
+  }
+  try {
+    const refined = refineDesign(result, instruction.slice(0, 600));
+    engine.history.unshift(refined.result);
+    res.status(201).json(refined);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to refine design.' });
   }
 });
 
