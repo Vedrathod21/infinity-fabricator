@@ -11,6 +11,12 @@ export function buildOpenApiSpec() {
     },
     servers: [{ url: '/api/v1', description: 'Versioned REST API (also aliased at /api)' }],
     paths: {
+      '/health': {
+        get: {
+          summary: 'Operational health check (uptime, memory, AI status, adapter states)',
+          responses: { '200': { description: 'Service health payload' } },
+        },
+      },
       '/version': {
         get: {
           summary: 'Service metadata, AI status, external adapters, and multi-agent pipeline',
@@ -140,6 +146,16 @@ export function buildOpenApiSpec() {
             { name: 'machine', in: 'query', schema: { type: 'string' } },
           ],
           responses: { '200': { description: 'Analytical evaluation bundle' }, '404': { description: 'Not found' } },
+        },
+      },
+      '/results/{id}/pareto': {
+        get: {
+          summary: 'Compute discrete multi-objective Pareto front (mass vs unit cost vs safety factor)',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'loadN', in: 'query', schema: { type: 'number' } },
+          ],
+          responses: { '200': { description: 'ParetoAnalysis candidates and frontier' }, '404': { description: 'Not found' } },
         },
       },
       '/results/{id}/optimize/{variant}': {

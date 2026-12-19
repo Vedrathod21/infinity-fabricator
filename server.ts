@@ -27,6 +27,8 @@ import {
 import type { MaterialProfile } from './src/lib/materialDatabase.ts';
 import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from './src/lib/machines.ts';
 import { runAnalyticalEvaluation, calculateCostBreakdown } from './src/lib/engineeringPhysics.ts';
+import { computeMassProperties } from './src/lib/massProperties.ts';
+import { computeParetoFront } from './src/lib/paretoOptimizer.ts';
 import { generateOptimizationAlternatives, applyOptimizationVariant } from './src/lib/optimizer.ts';
 import { analyzeRequirements } from './src/lib/requirements.ts';
 import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from './src/lib/integrations.ts';
@@ -83,7 +85,44 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Structured request logger for API routes (never logs request bodies or secrets)
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api')) {
+    next();
+    return;
+  }
+  const started = Date.now();
+  res.on('finish', () => {
+    const durationMs = Date.now() - started;
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(
+        JSON.stringify({
+          type: 'api_request',
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          duration_ms: durationMs,
+        }),
+      );
+    }
+  });
+  next();
+});
+
 const api = express.Router();
+
+api.get('/health', (_req, res) => {
+  const mem = process.memoryUsage();
+  res.json({
+    status: 'ok',
+    version: VERSION,
+    uptime_s: Math.round(process.uptime()),
+    memory_rss_mb: Number((mem.rss / (1024 * 1024)).toFixed(1)),
+    ai_configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    history_count: engine.history.length,
+    integrations: EXTERNAL_INTEGRATIONS.map((i) => ({ id: i.id, status: i.status })),
+  });
+});
 
 api.get('/version', (_req, res) => {
   res.json({
@@ -199,10 +238,25 @@ api.get('/results/:id/analyze', (req, res) => {
   const machine = DEFAULT_MACHINE_PROFILES.find((m) => m.id === machineId) ?? DEFAULT_MACHINE_PROFILES[0];
   res.json({
     analytical: runAnalyticalEvaluation(found, { customMaterials }),
+    mass_properties: computeMassProperties(found, customMaterials),
     cost: calculateCostBreakdown(found, machine.hourly_rate_usd),
     fit: checkMachineFit(found.design.components, machine),
     optimizations: generateOptimizationAlternatives(found),
   });
+});
+
+api.get('/results/:id/pareto', (req, res) => {
+  const id = safeId(req.params.id);
+  const found = engine.history.find(
+    (item) => item.design.design_id === id || item.result_id === id,
+  );
+  if (!found) {
+    res.status(404).json({ error: 'Fabrication result not found' });
+    return;
+  }
+  const loadParam = Number(req.query.loadN);
+  const appliedLoadN = Number.isFinite(loadParam) && loadParam > 0 ? Math.min(2000, loadParam) : undefined;
+  res.json(computeParetoFront(found, appliedLoadN));
 });
 
 api.post('/results/:id/optimize/:variant', (req, res) => {

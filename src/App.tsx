@@ -12,6 +12,8 @@ import MaterialsView from './components/MaterialsView.tsx';
 import ManufacturingView from './components/ManufacturingView.tsx';
 import type { ExportFormat } from './components/ManufacturingView.tsx';
 import LibraryView from './components/LibraryView.tsx';
+import { formatDimensions } from './lib/units.ts';
+import type { UnitSystem } from './lib/units.ts';
 
 type NavSection = 'studio' | 'simulation' | 'materials' | 'manufacturing' | 'library';
 type EngineMode = 'gemini-ai' | 'parametric-core';
@@ -57,6 +59,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedComponentIndex, setSelectedComponentIndex] = useState<number | null>(null);
   const [showParamEditor, setShowParamEditor] = useState(false);
+  const [unitSystem, setUnitSystem] = useState<UnitSystem>('metric');
   const [refineText, setRefineText] = useState('');
   const [refineNote, setRefineNote] = useState<string | null>(null);
 
@@ -636,14 +639,37 @@ export default function App() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setShowParamEditor((v) => !v)}
-                    className="rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-4 py-2 text-xs font-medium text-[#dce2ee] transition hover:border-[#C8A96B] whitespace-nowrap shrink-0"
-                  >
-                    {showParamEditor ? 'Hide Parameters' : 'Edit CAD Parameters'}
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-0.5 rounded-md border border-[#1f2c48] bg-[#0b1120] p-0.5 text-[11px]">
+                      {(['metric', 'imperial'] as UnitSystem[]).map((sys) => (
+                        <button
+                          key={sys}
+                          type="button"
+                          onClick={() => setUnitSystem(sys)}
+                          className={`rounded px-2 py-1 font-medium transition ${
+                            unitSystem === sys
+                              ? 'bg-[#1a2640] text-[#C8A96B]'
+                              : 'text-[#8394b0] hover:text-white'
+                          }`}
+                        >
+                          {sys === 'metric' ? 'mm / g' : 'in / oz'}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowParamEditor((v) => !v)}
+                      className="rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-4 py-2 text-xs font-medium text-[#dce2ee] transition hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+                    >
+                      {showParamEditor ? 'Hide Parameters' : 'Edit CAD Parameters'}
+                    </button>
+                  </div>
                 </div>
+                {selected && (
+                  <p className="text-right text-[11px] text-[#7f8fa8] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                    Overall Envelope: {formatDimensions(selected.design.overall_dimensions_mm.length ?? 100, selected.design.overall_dimensions_mm.width ?? 80, selected.design.overall_dimensions_mm.height ?? 40, unitSystem)}
+                  </p>
+                )}
 
                 {/* Live Parametric CAD Editor */}
                 {showParamEditor && (
@@ -834,6 +860,7 @@ export default function App() {
           <SimulationView
             result={selected}
             customMaterials={customMaterials}
+            unitSystem={unitSystem}
             onApplyOptimization={handleApplyOptimization}
           />
         )}

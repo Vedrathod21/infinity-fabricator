@@ -26,6 +26,9 @@ import { exportXlsxWorkbook } from '../src/lib/xlsxExporter.ts';
 import { exportDocxReport } from '../src/lib/docxExporter.ts';
 import { validateGcode } from '../src/lib/gcodeValidator.ts';
 import { refineDesign } from '../src/lib/refinement.ts';
+import { computeMassProperties } from '../src/lib/massProperties.ts';
+import { computeParetoFront } from '../src/lib/paretoOptimizer.ts';
+import { cToF, inToMm, mmToIn, mpaToKsi } from '../src/lib/units.ts';
 import { buildThreeMfArchive } from '../src/lib/threeMfExporter.ts';
 import { buildOpenApiSpec } from '../src/lib/openapi.ts';
 
@@ -232,6 +235,31 @@ test('G-code validator flags out-of-envelope moves and unsafe temperatures', () 
   const unsafe = validateGcode('G21\nG90\nM109 S360\nG1 X300 Y50 Z10', desktop);
   assert.equal(unsafe.safe_to_preview, false);
   assert.ok(unsafe.errors.length >= 2);
+});
+
+test('metric and imperial unit conversions are deterministic and reversible', () => {
+  assert.ok(Math.abs(inToMm(mmToIn(127)) - 127) < 1e-6);
+  assert.ok(Math.abs(mmToIn(25.4) - 1.0) < 1e-6);
+  assert.equal(cToF(100), 212);
+  assert.ok(mpaToKsi(68.94757) > 9.99 && mpaToKsi(68.94757) < 10.01);
+});
+
+test('mass properties engine computes volume, mass, CoM, and principal inertia', () => {
+  const alu = engine.fabricate('Aluminum mounting enclosure 120mm x 80mm x 40mm with lid');
+  const pla = engine.fabricate('PLA mounting enclosure 120mm x 80mm x 40mm with lid');
+  const aMp = computeMassProperties(alu);
+  const pMp = computeMassProperties(pla);
+  assert.ok(aMp.total_mass_g > pMp.total_mass_g * 2);
+  assert.ok(aMp.total_volume_cm3 > 0 && aMp.total_surface_area_cm2 > 0);
+  assert.ok(aMp.inertia_g_mm2.ixx > 0 && aMp.inertia_g_mm2.iyy > 0 && aMp.inertia_g_mm2.izz > 0);
+});
+
+test('Pareto front explorer returns non-dominated trade-off frontier', () => {
+  const part = engine.fabricate('Weatherproof PETG enclosure 140mm x 95mm x 50mm with lid');
+  const pareto = computeParetoFront(part, 30);
+  assert.equal(pareto.candidates.length, 24);
+  assert.ok(pareto.frontier.length >= 1);
+  assert.ok(pareto.frontier.every((c) => c.is_pareto_optimal));
 });
 
 console.log(`\nALL ${passed} AUTOMATED TESTS PASSED`);

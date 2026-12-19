@@ -1,19 +1,25 @@
 import { useMemo, useState } from 'react';
 import { runAnalyticalEvaluation } from '../lib/engineeringPhysics.ts';
+import { computeMassProperties } from '../lib/massProperties.ts';
+import { computeParetoFront } from '../lib/paretoOptimizer.ts';
 import { generateOptimizationAlternatives } from '../lib/optimizer.ts';
 import type { OptimizationAlternative } from '../lib/optimizer.ts';
 import type { MaterialProfile } from '../lib/materialDatabase.ts';
 import type { FabricationResult } from '../lib/models.ts';
+import { formatArea, formatLength, formatMass, formatStress, formatTemp, formatVolume } from '../lib/units.ts';
+import type { UnitSystem } from '../lib/units.ts';
 
 interface SimulationViewProps {
   result: FabricationResult;
   customMaterials: MaterialProfile[];
+  unitSystem: UnitSystem;
   onApplyOptimization: (variant: OptimizationAlternative) => void;
 }
 
 export default function SimulationView({
   result,
   customMaterials,
+  unitSystem,
   onApplyOptimization,
 }: SimulationViewProps) {
   const [appliedLoadN, setAppliedLoadN] = useState(
@@ -28,6 +34,14 @@ export default function SimulationView({
   const analytical = useMemo(
     () => runAnalyticalEvaluation(result, { appliedLoadN, ambientTempC, customMaterials }),
     [result, appliedLoadN, ambientTempC, customMaterials],
+  );
+  const massProps = useMemo(
+    () => computeMassProperties(result, customMaterials),
+    [result, customMaterials],
+  );
+  const pareto = useMemo(
+    () => computeParetoFront(result, appliedLoadN),
+    [result, appliedLoadN],
   );
 
   const alternatives = useMemo(() => generateOptimizationAlternatives(result), [result]);
@@ -127,19 +141,19 @@ export default function SimulationView({
             <div>
               <p className="text-xs text-[#8394b0]">Peak Bending Stress</p>
               <p className="mt-1 text-lg font-semibold text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-                {analytical.max_bending_stress_mpa} MPa
+                {formatStress(analytical.max_bending_stress_mpa, unitSystem)}
               </p>
             </div>
             <div>
               <p className="text-xs text-[#8394b0]">Allowable (Derated)</p>
               <p className="mt-1 text-lg font-semibold text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-                {analytical.allowable_stress_mpa} MPa
+                {formatStress(analytical.allowable_stress_mpa, unitSystem)}
               </p>
             </div>
             <div>
               <p className="text-xs text-[#8394b0]">Est. Deflection</p>
               <p className="mt-1 text-lg font-semibold text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-                {analytical.estimated_deflection_mm} mm
+                {formatLength(analytical.estimated_deflection_mm, unitSystem, 3)}
               </p>
             </div>
             <div>
@@ -156,11 +170,91 @@ export default function SimulationView({
                 }`}
                 style={{ fontFamily: 'var(--font-mono)' }}
               >
-                {analytical.thermal_margin_c} °C
+                {formatTemp(analytical.thermal_margin_c, unitSystem)}
               </p>
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Assembly Mass Properties & Inertia + Pareto Trade-Off Explorer */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-5">
+          <h3 className="text-base font-semibold text-[#f1f4fa]">Mass Properties & Inertia</h3>
+          <p className="mt-1 text-[11px] text-[#7f8fa8]">{massProps.provenance_note}</p>
+          <dl className="mt-4 grid grid-cols-2 gap-4 text-xs tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+            <div>
+              <dt className="text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>Total Mass</dt>
+              <dd className="mt-0.5 text-sm font-semibold text-[#C8A96B]">{formatMass(massProps.total_mass_g, unitSystem)}</dd>
+            </div>
+            <div>
+              <dt className="text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>Volume</dt>
+              <dd className="mt-0.5 text-sm font-semibold text-[#f1f4fa]">{formatVolume(massProps.total_volume_cm3, unitSystem)}</dd>
+            </div>
+            <div>
+              <dt className="text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>Surface Area</dt>
+              <dd className="mt-0.5 text-sm font-semibold text-[#f1f4fa]">{formatArea(massProps.total_surface_area_cm2, unitSystem)}</dd>
+            </div>
+            <div>
+              <dt className="text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>Center of Mass (mm)</dt>
+              <dd className="mt-0.5 text-xs text-[#dce2ee]">
+                ({massProps.center_of_mass_mm.join(', ')})
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-4 border-t border-[#1c2840] pt-3 text-xs tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+            <span className="text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>Principal Inertia (g·mm²): </span>
+            <span className="text-[#b7c5dc]">
+              Ixx {massProps.inertia_g_mm2.ixx.toLocaleString()} · Iyy {massProps.inertia_g_mm2.iyy.toLocaleString()} · Izz {massProps.inertia_g_mm2.izz.toLocaleString()}
+            </span>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-7">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-semibold text-[#f1f4fa]">Multi-Objective Pareto Front</h3>
+            <span className="text-[11px] text-[#8394b0]">{pareto.frontier.length} non-dominated / {pareto.candidates.length} evaluated</span>
+          </div>
+          <p className="mt-1 text-[11px] text-[#7f8fa8]">{pareto.method}. {pareto.note}</p>
+          {(() => {
+            const maxCost = Math.max(10, ...pareto.candidates.map((c) => c.unit_cost_usd));
+            const maxFos = Math.max(4, ...pareto.candidates.map((c) => c.safety_factor));
+            return (
+              <svg viewBox="0 0 460 150" className="mt-3 w-full h-40">
+                <rect x="38" y="10" width="404" height="114" fill="#070b14" stroke="#1f2c48" strokeWidth="1" />
+                {pareto.candidates.map((c) => {
+                  const x = 44 + (c.unit_cost_usd / maxCost) * 390;
+                  const y = 118 - (c.safety_factor / maxFos) * 102;
+                  return (
+                    <circle
+                      key={c.id}
+                      cx={x}
+                      cy={y}
+                      r={c.is_pareto_optimal ? 4.8 : 3.0}
+                      fill={c.is_pareto_optimal ? '#C8A96B' : '#315D91'}
+                      opacity={c.is_pareto_optimal ? 0.98 : 0.45}
+                    >
+                      <title>{`${c.material} (${c.wall_mm} mm): $${c.unit_cost_usd}, ${c.mass_g} g, FoS ${c.safety_factor}×${c.is_pareto_optimal ? ' [Pareto]' : ''}`}</title>
+                    </circle>
+                  );
+                })}
+                <text x="240" y="142" textAnchor="middle" fill="#8394b0" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+                  Estimated Unit Cost (USD) — 0 to ${maxCost.toFixed(0)}
+                </text>
+                <text x="14" y="68" textAnchor="middle" fill="#8394b0" fontSize="9.5" fontFamily="IBM Plex Mono, monospace" transform="rotate(-90 14 68)">
+                  FoS (×)
+                </text>
+              </svg>
+            );
+          })()}
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#98a8c2]">
+            {pareto.frontier.slice(0, 4).map((c) => (
+              <span key={c.id} style={{ fontFamily: 'var(--font-mono)' }}>
+                <span className="text-[#C8A96B]">●</span> {c.material} {c.wall_mm}mm · ${c.unit_cost_usd} · {c.safety_factor}×
+              </span>
+            ))}
+          </div>
+        </section>
       </div>
 
       {/* Conflicts & DFM */}

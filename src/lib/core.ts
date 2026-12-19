@@ -187,6 +187,24 @@ export class FabricatorEngine {
 
   private _inferMaterial(text: string): MaterialType {
     const textL = text.toLowerCase();
+    const explicitMatRegex: Array<[MaterialType, RegExp]> = [
+      [MaterialType.TITANIUM, /\btitanium\b/],
+      [MaterialType.CARBON_FIBER, /\bcarbon(?:\s+fiber)?\b/],
+      [MaterialType.ALUMINUM, /\balumin(?:um|ium)\b/],
+      [MaterialType.STEEL, /\bsteel\b/],
+      [MaterialType.PETG, /\bpetg\b/],
+      [MaterialType.NYLON, /\bnylon\b/],
+      [MaterialType.ABS, /\babs\b/],
+      [MaterialType.RESIN, /\bresin\b/],
+      [MaterialType.WOOD, /\bwood(?:en)?\b/],
+      [MaterialType.PLA, /\bpla\b/],
+    ];
+    for (const [mat, regex] of explicitMatRegex) {
+      if (regex.test(textL)) {
+        return mat;
+      }
+    }
+
     let bestMaterial: MaterialType = MaterialType.PLA;
     let bestScore = 0;
 
