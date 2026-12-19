@@ -35,6 +35,12 @@ export function buildOpenApiSpec() {
           responses: { '200': { description: 'Array of demo prompt strings' } },
         },
       },
+      '/templates': {
+        get: {
+          summary: 'List reusable parametric CAD engineering templates',
+          responses: { '200': { description: 'Array of CadTemplate objects' } },
+        },
+      },
       '/analyze-requirements': {
         post: {
           summary: 'Extract dimensions, materials, load, environment, and clarification questions',
@@ -158,6 +164,27 @@ export function buildOpenApiSpec() {
           responses: { '200': { description: 'ParetoAnalysis candidates and frontier' }, '404': { description: 'Not found' } },
         },
       },
+      '/results/{id}/pipeline': {
+        get: {
+          summary: 'Execute the 10-stage deterministic engineering pipeline with typed outputs and human-approval gate',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'machine', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'PipelineRunReport' }, '404': { description: 'Not found' } },
+        },
+      },
+      '/results/{id}/scenarios': {
+        get: {
+          summary: 'Evaluate 5 analytical operating scenarios (Optimistic, Normal, Stress, Overload, Worst-Case) with mitigations',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'loadN', in: 'query', schema: { type: 'number' } },
+            { name: 'tempC', in: 'query', schema: { type: 'number' } },
+          ],
+          responses: { '200': { description: 'ScenarioMatrixReport' }, '404': { description: 'Not found' } },
+        },
+      },
       '/results/{id}/optimize/{variant}': {
         post: {
           summary: 'Create a new optimized design revision (lightweight | cost_optimized | high_strength)',
@@ -170,7 +197,7 @@ export function buildOpenApiSpec() {
       },
       '/results/{id}/export/{format}': {
         get: {
-          summary: 'Export a fabrication deliverable (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode)',
+          summary: 'Export a fabrication deliverable (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode | scad | cadquery)',
           parameters: [
             { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
             { name: 'format', in: 'path', required: true, schema: { type: 'string' } },
@@ -180,7 +207,7 @@ export function buildOpenApiSpec() {
       },
       '/export/{format}': {
         post: {
-          summary: 'Export a client-edited or imported FabricationResult directly (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode)',
+          summary: 'Export a client-edited or imported FabricationResult directly (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode | scad | cadquery)',
           parameters: [{ name: 'format', in: 'path', required: true, schema: { type: 'string' } }],
           responses: { '200': { description: 'Downloadable deliverable file' }, '400': { description: 'Invalid payload or format' } },
         },

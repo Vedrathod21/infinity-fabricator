@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { runAnalyticalEvaluation } from '../lib/engineeringPhysics.ts';
 import { computeMassProperties } from '../lib/massProperties.ts';
 import { computeParetoFront } from '../lib/paretoOptimizer.ts';
+import { runScenarioMatrix } from '../lib/scenarioEngine.ts';
 import { generateOptimizationAlternatives } from '../lib/optimizer.ts';
 import type { OptimizationAlternative } from '../lib/optimizer.ts';
 import type { MaterialProfile } from '../lib/materialDatabase.ts';
@@ -42,6 +43,10 @@ export default function SimulationView({
   const pareto = useMemo(
     () => computeParetoFront(result, appliedLoadN),
     [result, appliedLoadN],
+  );
+  const scenarioReport = useMemo(
+    () => runScenarioMatrix(result, { nominalLoadN: appliedLoadN, nominalTempC: ambientTempC, customMaterials }),
+    [result, appliedLoadN, ambientTempC, customMaterials],
   );
 
   const alternatives = useMemo(() => generateOptimizationAlternatives(result), [result]);
@@ -256,6 +261,59 @@ export default function SimulationView({
           </div>
         </section>
       </div>
+
+      {/* Scenario Stress Matrix */}
+      <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-base font-semibold text-[#f1f4fa]">Operating Scenario Stress Matrix</h3>
+          <span className="text-[11px] text-[#8394b0]">Analytical sensitivity sweep · Not certified FEA</span>
+        </div>
+        <p className="mt-1 text-xs text-[#7f8fa8]">{scenarioReport.provenance_note}</p>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-xs">
+            <thead className="border-b border-[#1c2840] text-[#8394b0]">
+              <tr>
+                <th className="py-2 font-medium">Scenario</th>
+                <th className="py-2 font-medium text-right">Load</th>
+                <th className="py-2 font-medium text-right">Ambient</th>
+                <th className="py-2 font-medium text-right">Peak Stress</th>
+                <th className="py-2 font-medium text-right">Deflection</th>
+                <th className="py-2 font-medium text-right">FoS</th>
+                <th className="py-2 font-medium text-right">Status</th>
+                <th className="py-2 pl-4 font-medium">Recommended Mitigation</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#162034] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+              {scenarioReport.scenarios.map((sc) => (
+                <tr key={sc.id}>
+                  <td className="py-2.5 text-[#f1f4fa]" style={{ fontFamily: 'var(--font-sans)' }}>
+                    {sc.label} <span className="text-[#7f8fa8]">({sc.load_multiplier}×)</span>
+                  </td>
+                  <td className="py-2.5 text-right text-[#dce2ee]">{sc.applied_load_n} N</td>
+                  <td className="py-2.5 text-right text-[#dce2ee]">{formatTemp(sc.ambient_temp_c, unitSystem)}</td>
+                  <td className="py-2.5 text-right text-[#dce2ee]">{formatStress(sc.max_bending_stress_mpa, unitSystem)}</td>
+                  <td className="py-2.5 text-right text-[#dce2ee]">{formatLength(sc.estimated_deflection_mm, unitSystem, 3)}</td>
+                  <td className="py-2.5 text-right text-[#f1f4fa]">{sc.factor_of_safety.toFixed(2)}×</td>
+                  <td
+                    className={`py-2.5 text-right uppercase ${
+                      sc.status === 'nominal'
+                        ? 'text-[#C8A96B]'
+                        : sc.status === 'critical'
+                          ? 'text-red-300'
+                          : 'text-[#8bb8ee]'
+                    }`}
+                  >
+                    {sc.status}
+                  </td>
+                  <td className="py-2.5 pl-4 text-[#98a8c2]" style={{ fontFamily: 'var(--font-sans)' }}>
+                    {sc.mitigation}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* Conflicts & DFM */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

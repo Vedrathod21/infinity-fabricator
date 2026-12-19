@@ -3,10 +3,11 @@ import { Download } from 'lucide-react';
 import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from '../lib/machines.ts';
 import { calculateCostBreakdown } from '../lib/engineeringPhysics.ts';
 import { validateGcode } from '../lib/gcodeValidator.ts';
-import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from '../lib/integrations.ts';
+import { runEngineeringPipeline } from '../lib/agentOrchestrator.ts';
+import { EXTERNAL_INTEGRATIONS } from '../lib/integrations.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
-export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'docx' | 'dxf' | 'svg' | 'pdf';
+export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'docx' | 'dxf' | 'svg' | 'pdf' | 'scad' | 'cadquery';
 
 interface ManufacturingViewProps {
   result: FabricationResult;
@@ -31,6 +32,10 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
   const gcodeCheck = useMemo(
     () => validateGcode(plan.gcode_preview ?? '', machine),
     [plan.gcode_preview, machine],
+  );
+  const pipeline = useMemo(
+    () => runEngineeringPipeline(result, machine.id),
+    [result, machine.id],
   );
 
   return (
@@ -106,6 +111,20 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             Markdown
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(result, 'scad')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            OpenSCAD
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(result, 'cadquery')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            CadQuery (.py)
           </button>
           <button
             type="button"
@@ -303,15 +322,31 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
         </div>
 
         <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
-          <h3 className="text-base font-semibold text-[#f1f4fa]">Multi-Agent Pipeline Architecture</h3>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-semibold text-[#f1f4fa]">10-Stage Pipeline Execution</h3>
+            <span className="text-[11px] text-[#8394b0] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+              {pipeline.total_duration_ms} ms · {pipeline.overall_status.toUpperCase()}
+            </span>
+          </div>
           <ul className="mt-4 divide-y divide-[#172136] text-xs">
-            {MULTI_AGENT_PIPELINE.map((agent) => (
-              <li key={agent.id} className="flex items-baseline justify-between gap-4 py-2">
-                <div>
-                  <span className="font-medium text-[#dce2ee]">{agent.name}</span>
-                  <p className="text-[#7f8fa8]">{agent.responsibility}</p>
+            {pipeline.stages.map((stage) => (
+              <li key={stage.id} className="flex items-start justify-between gap-4 py-2">
+                <div className="min-w-0">
+                  <span className="font-medium text-[#dce2ee]">{stage.agent}</span>
+                  <p className="mt-0.5 text-[#7f8fa8]">{stage.summary}</p>
                 </div>
-                <span className="text-[11px] text-[#C8A96B] whitespace-nowrap shrink-0">{agent.mode}</span>
+                <span
+                  className={`whitespace-nowrap shrink-0 text-[11px] tabular-nums ${
+                    stage.status === 'passed'
+                      ? 'text-[#C8A96B]'
+                      : stage.status === 'blocked'
+                        ? 'text-red-300'
+                        : 'text-[#8bb8ee]'
+                  }`}
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {stage.status} · {stage.duration_ms}ms
+                </span>
               </li>
             ))}
           </ul>

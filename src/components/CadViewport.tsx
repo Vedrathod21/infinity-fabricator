@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Download,
   RotateCcw,
+  Ruler,
 } from 'lucide-react';
 import type { FabricationResult } from '../lib/models.ts';
 import {
@@ -22,10 +23,21 @@ import type { BuiltAssembly } from '../lib/cadBuilder.ts';
 import { buildThreeMfArchive } from '../lib/threeMfExporter.ts';
 import type { MeshTriangleSet } from '../lib/threeMfExporter.ts';
 
+import { formatLength } from '../lib/units.ts';
+import type { UnitSystem } from '../lib/units.ts';
+
 interface CadViewportProps {
   result: FabricationResult;
   selectedComponentIndex: number | null;
   onSelectComponent: (index: number | null) => void;
+  unitSystem?: UnitSystem;
+}
+
+interface CaliperMeasurement {
+  distanceMm: number;
+  dxMm: number;
+  dyMm: number;
+  dzMm: number;
 }
 
 type CameraPreset = 'iso' | 'top' | 'front' | 'right';
@@ -73,21 +85,31 @@ export default function CadViewport({
   result,
   selectedComponentIndex,
   onSelectComponent,
+  unitSystem = 'metric',
 }: CadViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [explode, setExplode] = useState(0);
+  const [sectionPct, setSectionPct] = useState(100);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurement, setMeasurement] = useState<CaliperMeasurement | null>(null);
+  const [measurePtsCount, setMeasurePtsCount] = useState(0);
   const [renderMode, setRenderMode] = useState<ViewportRenderMode>('shaded');
   const [dockOpen, setDockOpen] = useState(true);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const explodeTargetRef = useRef(0);
   const explodeCurrentRef = useRef(0);
+  const sectionPctRef = useRef(100);
+  const measureModeRef = useRef(false);
   const onSelectRef = useRef(onSelectComponent);
   onSelectRef.current = onSelectComponent;
+  measureModeRef.current = measureMode;
 
   const sceneApiRef = useRef<{
     rebuild: (res: FabricationResult, mode: ViewportRenderMode, sel: number | null) => void;
     setCameraPreset: (preset: CameraPreset) => void;
+    setSectionCut: (pct: number) => void;
+    clearMeasure: () => void;
     exportMesh: (format: 'stl' | 'obj' | 'glb' | '3mf', onlySelected: boolean) => void;
     requestRender: () => void;
   } | null>(null);
@@ -115,6 +137,8 @@ export default function CadViewport({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.localClippingEnabled = false;
+    const sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 999);
     renderer.setSize(container.clientWidth || 800, container.clientHeight || 520);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -198,6 +222,28 @@ export default function CadViewport({
     scene.add(outerFloor);
 
     const matLib: MaterialLibrary = createCadMaterialLibrary(isSoftwareGl, maxAniso);
+    const measureGroup = new THREE.Group();
+    scene.add(measureGroup);
+    const markerGeo = new THREE.SphereGeometry(0.18, 16, 12);
+    const markerMat = new THREE.MeshBasicMaterial({ color: 0xe6c178, depthTest: false });
+    const lineMat = new THREE.LineBasicMaterial({ color: 0xc8a96b, depthTest: false });
+    let measurePoints: THREE.Vector3[] = [];
+    let measureLine: THREE.Line | null = null;
+    const clearMeasure = () => {
+      while (measureGroup.children.length > 0) {
+        const child = measureGroup.children[0];
+        measureGroup.remove(child);
+        if (child === measureLine) {
+          measureLine.geometry.dispose();
+          measureLine = null;
+        }
+      }
+      measurePoints = [];
+      setMeasurePtsCount(0);
+      setMeasurement(null);
+      requestRender();
+    };
+
     let currentAssembly: BuiltAssembly | null = null;
     let activeResult: FabricationResult = result;
     let activeSelectedIndex: number | null = selectedComponentIndex;
@@ -330,6 +376,7 @@ export default function CadViewport({
       }
 
       if (!sameDesign) {
+        clearMeasure();
         applyCameraPreset('iso');
       } else {
         requestRender();
@@ -442,6 +489,34 @@ export default function CadViewport({
       _rayMouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(_rayMouse, camera);
       const hits = raycaster.intersectObjects(currentAssembly.root.children, true);
+      if (measureModeRef.current) {
+        if (hits.length > 0) {
+          const hitPt = hits[0].point.clone();
+          if (measurePoints.length >= 2) clearMeasure();
+          measurePoints.push(hitPt);
+          const dot = new THREE.Mesh(markerGeo, markerMat);
+          dot.position.copy(hitPt);
+          dot.renderOrder = 10;
+          measureGroup.add(dot);
+          setMeasurePtsCount(measurePoints.length);
+          if (measurePoints.length === 2) {
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(measurePoints);
+            measureLine = new THREE.Line(lineGeo, lineMat);
+            measureLine.renderOrder = 9;
+            measureGroup.add(measureLine);
+            const inv = 1 / MM_TO_SCENE;
+            const [p1, p2] = measurePoints;
+            setMeasurement({
+              distanceMm: Number((p1.distanceTo(p2) * inv).toFixed(2)),
+              dxMm: Number((Math.abs(p2.x - p1.x) * inv).toFixed(2)),
+              dyMm: Number((Math.abs(p2.y - p1.y) * inv).toFixed(2)),
+              dzMm: Number((Math.abs(p2.z - p1.z) * inv).toFixed(2)),
+            });
+          }
+          requestRender();
+        }
+        return;
+      }
       if (hits.length > 0) {
         const idx = hits[0].object.userData.componentIndex;
         if (typeof idx === 'number') {
@@ -495,9 +570,25 @@ export default function CadViewport({
       renderer.compile(scene, camera);
     }
 
+    const setSectionCut = (pct: number) => {
+      sectionPctRef.current = pct;
+      if (pct >= 100 || !currentAssembly) {
+        renderer.clippingPlanes = [];
+      } else {
+        const box = new THREE.Box3().setFromObject(currentAssembly.root);
+        const h = Math.max(0.5, box.max.y - box.min.y);
+        const cutY = Math.max(0.25, box.min.y + h * (pct / 100));
+        sectionPlane.constant = cutY;
+        renderer.clippingPlanes = [sectionPlane];
+      }
+      requestRender();
+    };
+
     sceneApiRef.current = {
       rebuild,
       setCameraPreset: applyCameraPreset,
+      setSectionCut,
+      clearMeasure,
       exportMesh,
       requestRender,
     };
@@ -513,6 +604,10 @@ export default function CadViewport({
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      clearMeasure();
+      markerGeo.dispose();
+      markerMat.dispose();
+      lineMat.dispose();
       if (currentAssembly) disposeGroup(currentAssembly.root);
       plateTex.dispose();
       plateMat.dispose();
@@ -541,6 +636,11 @@ export default function CadViewport({
     explodeTargetRef.current = explode;
     sceneApiRef.current?.requestRender();
   }, [explode]);
+
+  // Sync horizontal section cut plane
+  useEffect(() => {
+    sceneApiRef.current?.setSectionCut(sectionPct);
+  }, [sectionPct, result]);
 
   // Hotkey H to toggle control dock
   useEffect(() => {
@@ -591,6 +691,29 @@ export default function CadViewport({
         </p>
       </div>
 
+      {/* Live 2-point caliper readout (top-right, no backdrop-blur) */}
+      {(measureMode || measurement) && (
+        <div
+          className="absolute right-4 top-4 rounded-lg border border-[#C8A96B]/60 bg-[#080d18]/92 px-3 py-2 text-[11px] text-[#dce2ee] tabular-nums"
+          style={{ fontFamily: 'var(--font-mono)' }}
+        >
+          {measurement ? (
+            <>
+              <p className="font-semibold text-[#C8A96B]">
+                Dist: {formatLength(measurement.distanceMm, unitSystem, 2)}
+              </p>
+              <p className="mt-0.5 text-[#98a8c2]">
+                ΔX {formatLength(measurement.dxMm, unitSystem, 1)} · ΔY {formatLength(measurement.dyMm, unitSystem, 1)} · ΔZ {formatLength(measurement.dzMm, unitSystem, 1)}
+              </p>
+            </>
+          ) : (
+            <p className="text-[#e6cc96]">
+              {measurePtsCount === 1 ? 'Click second point on part' : 'Caliper: click first point'}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Collapsible Unified Bottom Control Dock */}
       <div className="absolute bottom-3 left-1/2 z-10 w-[min(920px,95%)] -translate-x-1/2">
         <div className="flex justify-center">
@@ -615,25 +738,45 @@ export default function CadViewport({
 
         {dockOpen && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#263657] bg-[#0a101d]/95 px-4 py-2.5">
-            {/* Explode slider */}
-            <label className="flex items-center gap-2.5 text-xs text-[#b7c5dc] whitespace-nowrap shrink-0">
-              <span>Explode</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.02}
-                value={explode}
-                onChange={(e) => setExplode(parseFloat(e.target.value))}
-                className="h-1.5 w-24 cursor-pointer accent-[#C8A96B]"
-              />
-              <span
-                className="w-8 text-right text-[11px] text-[#C8A96B] tabular-nums"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              >
-                {Math.round(explode * 100)}%
-              </span>
-            </label>
+            {/* Explode & Section Cut sliders */}
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-xs text-[#b7c5dc] whitespace-nowrap shrink-0">
+                <span>Explode</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={explode}
+                  onChange={(e) => setExplode(parseFloat(e.target.value))}
+                  className="h-1.5 w-20 cursor-pointer accent-[#C8A96B]"
+                />
+                <span
+                  className="w-8 text-right text-[11px] text-[#C8A96B] tabular-nums"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {Math.round(explode * 100)}%
+                </span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#b7c5dc] whitespace-nowrap shrink-0">
+                <span>Cut</span>
+                <input
+                  type="range"
+                  min={15}
+                  max={100}
+                  step={1}
+                  value={sectionPct}
+                  onChange={(e) => setSectionPct(Number(e.target.value))}
+                  className="h-1.5 w-16 cursor-pointer accent-[#6592d4]"
+                />
+                <span
+                  className="w-8 text-right text-[11px] text-[#8bb8ee] tabular-nums"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {sectionPct}%
+                </span>
+              </label>
+            </div>
 
             {/* Render mode segmented control */}
             <div className="flex items-center gap-0.5 rounded-md border border-[#1f2c48] bg-[#060912] p-0.5">
@@ -674,9 +817,31 @@ export default function CadViewport({
               ))}
               <button
                 type="button"
+                title="2-point caliper measurement"
+                onClick={() => {
+                  setMeasureMode((prev) => {
+                    const next = !prev;
+                    if (!next) sceneApiRef.current?.clearMeasure();
+                    return next;
+                  });
+                }}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] transition whitespace-nowrap shrink-0 ${
+                  measureMode
+                    ? 'border-[#C8A96B] bg-[#C8A96B] text-[#080c15] font-medium'
+                    : 'border-[#22304f] bg-[#0f172a] text-[#c2cde0] hover:border-[#C8A96B] hover:text-white'
+                }`}
+              >
+                <Ruler className="h-3.5 w-3.5" />
+                Measure
+              </button>
+              <button
+                type="button"
                 title="Reset view"
                 onClick={() => {
                   setExplode(0);
+                  setSectionPct(100);
+                  setMeasureMode(false);
+                  sceneApiRef.current?.clearMeasure();
                   onSelectComponent(null);
                   sceneApiRef.current?.setCameraPreset('iso');
                 }}

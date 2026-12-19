@@ -28,9 +28,13 @@ import { validateGcode } from '../src/lib/gcodeValidator.ts';
 import { refineDesign } from '../src/lib/refinement.ts';
 import { computeMassProperties } from '../src/lib/massProperties.ts';
 import { computeParetoFront } from '../src/lib/paretoOptimizer.ts';
+import { runEngineeringPipeline } from '../src/lib/agentOrchestrator.ts';
+import { CAD_TEMPLATES } from '../src/lib/cadTemplates.ts';
 import { cToF, inToMm, mmToIn, mpaToKsi } from '../src/lib/units.ts';
 import { buildThreeMfArchive } from '../src/lib/threeMfExporter.ts';
 import { buildOpenApiSpec } from '../src/lib/openapi.ts';
+import { exportCadQueryScript, exportOpenScadScript } from '../src/lib/cadScriptExporter.ts';
+import { runScenarioMatrix } from '../src/lib/scenarioEngine.ts';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -260,6 +264,56 @@ test('Pareto front explorer returns non-dominated trade-off frontier', () => {
   assert.equal(pareto.candidates.length, 24);
   assert.ok(pareto.frontier.length >= 1);
   assert.ok(pareto.frontier.every((c) => c.is_pareto_optimal));
+});
+
+test('10-stage engineering pipeline runs deterministically with human approval gate', () => {
+  const part = engine.fabricate('Aluminum sensor bracket 100mm x 50mm x 30mm supporting 10 kg load');
+  const report = runEngineeringPipeline(part, 'cnc_3axis');
+  assert.equal(report.stages.length, 10);
+  assert.equal(report.requires_human_approval, true);
+  assert.ok(report.total_duration_ms > 0);
+  assert.equal(report.stages[9].mode, 'human-gate');
+});
+
+test('reusable CAD templates fabricate cleanly with valid assemblies', () => {
+  assert.ok(CAD_TEMPLATES.length >= 5);
+  for (const tpl of CAD_TEMPLATES) {
+    const res = engine.fabricate(tpl.idea, tpl.title);
+    assert.ok(res.design.components.length >= 1, `Template ${tpl.id} produced no components`);
+    assert.ok(computeMassProperties(res).total_mass_g > 0);
+  }
+});
+
+test('OpenSCAD script exporter emits valid parametric modules and escapes comments', () => {
+  const part = engine.fabricate('Weatherproof PETG enclosure 140mm x 95mm x 50mm with lid');
+  part.design.title = 'Box */\nInjected';
+  const scad = exportOpenScadScript(part);
+  assert.ok(scad.includes('$fn = 48;'));
+  assert.ok(scad.includes('module rounded_box('));
+  assert.ok(scad.includes('difference()'));
+  assert.ok(scad.includes('union()'));
+  assert.ok(!scad.includes('Box */\nInjected'));
+});
+
+test('CadQuery Python script exporter emits STEP/IGES export script safely', () => {
+  const part = engine.fabricate('Aluminum mounting bracket 100mm x 50mm x 30mm');
+  part.design.title = 'Bracket "Alpha" \\ Test';
+  const py = exportCadQueryScript(part);
+  assert.ok(py.includes('import cadquery as cq'));
+  assert.ok(py.includes('assy.export('));
+  assert.ok(py.includes('.step'));
+  assert.ok(py.includes('.iges'));
+  assert.ok(py.includes('Bracket \\"Alpha\\" \\\\ Test'));
+});
+
+test('scenario stress matrix sweeps 5 load/temperature envelopes monotonically', () => {
+  const part = engine.fabricate('PLA sensor bracket 100mm x 40mm x 20mm');
+  const report = runScenarioMatrix(part, { nominalLoadN: 30, nominalTempC: 25 });
+  assert.equal(report.basis, 'analytical_approximation');
+  assert.equal(report.scenarios.length, 5);
+  assert.ok(report.scenarios[0].applied_load_n < report.scenarios[4].applied_load_n);
+  assert.ok(report.scenarios[0].factor_of_safety >= report.scenarios[4].factor_of_safety);
+  assert.ok(report.scenarios.every((s) => s.mitigation.length > 10));
 });
 
 console.log(`\nALL ${passed} AUTOMATED TESTS PASSED`);

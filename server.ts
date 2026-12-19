@@ -16,6 +16,8 @@ import {
 import { exportPdfReport } from './src/lib/pdfExporter.ts';
 import { exportXlsxWorkbook } from './src/lib/xlsxExporter.ts';
 import { exportDocxReport } from './src/lib/docxExporter.ts';
+import { exportCadQueryScript, exportOpenScadScript } from './src/lib/cadScriptExporter.ts';
+import { runScenarioMatrix } from './src/lib/scenarioEngine.ts';
 import { validateGcode } from './src/lib/gcodeValidator.ts';
 import { refineDesign } from './src/lib/refinement.ts';
 import { buildOpenApiSpec } from './src/lib/openapi.ts';
@@ -29,6 +31,8 @@ import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from './src/lib/machines.ts
 import { runAnalyticalEvaluation, calculateCostBreakdown } from './src/lib/engineeringPhysics.ts';
 import { computeMassProperties } from './src/lib/massProperties.ts';
 import { computeParetoFront } from './src/lib/paretoOptimizer.ts';
+import { runEngineeringPipeline } from './src/lib/agentOrchestrator.ts';
+import { CAD_TEMPLATES } from './src/lib/cadTemplates.ts';
 import { generateOptimizationAlternatives, applyOptimizationVariant } from './src/lib/optimizer.ts';
 import { analyzeRequirements } from './src/lib/requirements.ts';
 import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from './src/lib/integrations.ts';
@@ -144,6 +148,10 @@ api.get('/demos', (_req, res) => {
   res.json({ demos: DEMO_IDEAS });
 });
 
+api.get('/templates', (_req, res) => {
+  res.json({ templates: CAD_TEMPLATES });
+});
+
 api.get('/materials', (_req, res) => {
   res.json({ materials: [...customMaterials, ...MATERIAL_DATABASE] });
 });
@@ -257,6 +265,35 @@ api.get('/results/:id/pareto', (req, res) => {
   const loadParam = Number(req.query.loadN);
   const appliedLoadN = Number.isFinite(loadParam) && loadParam > 0 ? Math.min(2000, loadParam) : undefined;
   res.json(computeParetoFront(found, appliedLoadN));
+});
+
+api.get('/results/:id/pipeline', (req, res) => {
+  const id = safeId(req.params.id);
+  const found = engine.history.find(
+    (item) => item.design.design_id === id || item.result_id === id,
+  );
+  if (!found) {
+    res.status(404).json({ error: 'Fabrication result not found' });
+    return;
+  }
+  const machineId = typeof req.query.machine === 'string' ? req.query.machine : 'fdm_desktop_250';
+  res.json(runEngineeringPipeline(found, machineId));
+});
+
+api.get('/results/:id/scenarios', (req, res) => {
+  const id = safeId(req.params.id);
+  const found = engine.history.find(
+    (item) => item.design.design_id === id || item.result_id === id,
+  );
+  if (!found) {
+    res.status(404).json({ error: 'Fabrication result not found' });
+    return;
+  }
+  const loadParam = Number(req.query.loadN);
+  const tempParam = Number(req.query.tempC);
+  const nominalLoadN = Number.isFinite(loadParam) && loadParam > 0 ? Math.min(2000, loadParam) : undefined;
+  const nominalTempC = Number.isFinite(tempParam) ? Math.max(-40, Math.min(200, tempParam)) : undefined;
+  res.json(runScenarioMatrix(found, { nominalLoadN, nominalTempC, customMaterials }));
 });
 
 api.post('/results/:id/optimize/:variant', (req, res) => {
@@ -388,6 +425,18 @@ function sendExport(res: express.Response, format: string, found: FabricationRes
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${designId}_toolpath.gcode"`);
     res.send(exportGcode(found));
+    return true;
+  }
+  if (format === 'scad' || format === 'openscad') {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_parametric.scad"`);
+    res.send(exportOpenScadScript(found));
+    return true;
+  }
+  if (format === 'cadquery' || format === 'py') {
+    res.setHeader('Content-Type', 'text/x-python; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_cadquery.py"`);
+    res.send(exportCadQueryScript(found));
     return true;
   }
   return false;

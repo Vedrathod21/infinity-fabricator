@@ -14,6 +14,7 @@ import type { ExportFormat } from './components/ManufacturingView.tsx';
 import LibraryView from './components/LibraryView.tsx';
 import { formatDimensions } from './lib/units.ts';
 import type { UnitSystem } from './lib/units.ts';
+import { CAD_TEMPLATES } from './lib/cadTemplates.ts';
 
 type NavSection = 'studio' | 'simulation' | 'materials' | 'manufacturing' | 'library';
 type EngineMode = 'gemini-ai' | 'parametric-core';
@@ -60,6 +61,8 @@ export default function App() {
   const [selectedComponentIndex, setSelectedComponentIndex] = useState<number | null>(null);
   const [showParamEditor, setShowParamEditor] = useState(false);
   const [unitSystem, setUnitSystem] = useState<UnitSystem>('metric');
+  const [undoStack, setUndoStack] = useState<FabricationResult[]>([]);
+  const [redoStack, setRedoStack] = useState<FabricationResult[]>([]);
   const [refineText, setRefineText] = useState('');
   const [refineNote, setRefineNote] = useState<string | null>(null);
 
@@ -191,6 +194,8 @@ export default function App() {
     material?: string;
   }) {
     if (!selected) return;
+    setUndoStack((s) => [...s.slice(-14), selected]);
+    setRedoStack([]);
     setHistory((prev) => {
       const next = prev.map((item) => {
         if (item.design.design_id !== selected.design.design_id) return item;
@@ -231,6 +236,34 @@ export default function App() {
           },
         };
       });
+      persistProjects(next);
+      return next;
+    });
+  }
+
+  function handleUndoParam() {
+    if (!selected || undoStack.length === 0) return;
+    const prevSnapshot = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((s) => [...s.slice(-14), selected]);
+    setHistory((prev) => {
+      const next = prev.map((item) =>
+        item.design.design_id === prevSnapshot.design.design_id ? prevSnapshot : item,
+      );
+      persistProjects(next);
+      return next;
+    });
+  }
+
+  function handleRedoParam() {
+    if (!selected || redoStack.length === 0) return;
+    const nextSnapshot = redoStack[redoStack.length - 1];
+    setRedoStack((s) => s.slice(0, -1));
+    setUndoStack((s) => [...s.slice(-14), selected]);
+    setHistory((prev) => {
+      const next = prev.map((item) =>
+        item.design.design_id === nextSnapshot.design.design_id ? nextSnapshot : item,
+      );
       persistProjects(next);
       return next;
     });
@@ -344,11 +377,11 @@ export default function App() {
         throw new Error(`Export failed (${res.status}).`);
       }
       const blob = await res.blob();
-      const ext = format === 'md' ? 'md' : format === 'txt' ? 'txt' : format;
+      const ext = format === 'md' ? 'md' : format === 'txt' ? 'txt' : format === 'cadquery' ? 'py' : format;
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${item.design.design_id}_${format === 'pdf' || format === 'docx' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : 'package'}.${ext}`;
+      link.download = `${item.design.design_id}_${format === 'pdf' || format === 'docx' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : format === 'scad' ? 'parametric' : format === 'cadquery' ? 'cadquery' : 'package'}.${ext}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -560,13 +593,29 @@ export default function App() {
                 )}
 
                 <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-[#7888a3]">Examples:</span>
+                  <span className="text-[#7888a3]">Templates:</span>
+                  {CAD_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setIdea(tpl.idea);
+                        setDesignName(tpl.title);
+                        setError(null);
+                      }}
+                      className="rounded-md border border-[#233252] bg-[#0b1324] px-2.5 py-1 text-[#C8A96B] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                  <span className="ml-2 text-[#7888a3]">Demos:</span>
                   {demos.map((demo, idx) => (
                     <button
                       key={demo}
                       type="button"
                       onClick={() => {
                         setIdea(demo);
+                        setDesignName('');
                         setError(null);
                       }}
                       className="rounded-md border border-[#1f2c48] bg-[#080d18] px-2.5 py-1 text-[#b5c2d9] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
@@ -598,6 +647,7 @@ export default function App() {
                   result={selected}
                   selectedComponentIndex={selectedComponentIndex}
                   onSelectComponent={setSelectedComponentIndex}
+                  unitSystem={unitSystem}
                 />
 
                 {/* Key Metrics Strip + Live Parameter Editor Toggle */}
@@ -746,6 +796,22 @@ export default function App() {
                         className="rounded-md border border-[#C8A96B]/60 bg-[#C8A96B]/15 px-3.5 py-1.5 text-xs font-semibold text-[#e6cc96] transition hover:bg-[#C8A96B] hover:text-[#080c15] whitespace-nowrap shrink-0"
                       >
                         Refine Revision
+                      </button>
+                      <button
+                        type="button"
+                        disabled={undoStack.length === 0}
+                        onClick={handleUndoParam}
+                        className="rounded-md border border-[#263657] bg-[#0f172a] px-2.5 py-1.5 text-xs text-[#dce2ee] hover:border-[#C8A96B] disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        Undo ({undoStack.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={redoStack.length === 0}
+                        onClick={handleRedoParam}
+                        className="rounded-md border border-[#263657] bg-[#0f172a] px-2.5 py-1.5 text-xs text-[#dce2ee] hover:border-[#C8A96B] disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        Redo ({redoStack.length})
                       </button>
                       {refineNote && (
                         <p className="w-full text-[11px] text-[#98a8c2]">{refineNote}</p>
