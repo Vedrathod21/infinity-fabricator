@@ -5,47 +5,158 @@ import { fileURLToPath } from 'node:url';
 import { FabricatorEngine } from './src/lib/core.ts';
 import { DEMO_IDEAS } from './src/lib/demos.ts';
 import {
+  exportCsvBom,
+  exportDxfDrawing,
   exportGcode,
   exportJson,
   exportManufacturingSummary,
   exportMarkdown,
+  exportSvgDrawing,
 } from './src/lib/exporters.ts';
 import { fabricateWithGemini } from './src/lib/gemini.ts';
+import {
+  MATERIAL_DATABASE,
+  recommendMaterials,
+} from './src/lib/materialDatabase.ts';
+import type { MaterialProfile } from './src/lib/materialDatabase.ts';
+import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from './src/lib/machines.ts';
+import { runAnalyticalEvaluation, calculateCostBreakdown } from './src/lib/engineeringPhysics.ts';
+import { generateOptimizationAlternatives, applyOptimizationVariant } from './src/lib/optimizer.ts';
+import { analyzeRequirements } from './src/lib/requirements.ts';
+import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from './src/lib/integrations.ts';
 import { BRAND, TAGLINE, VERSION } from './src/lib/models.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const engine = new FabricatorEngine(BRAND);
+const customMaterials: MaterialProfile[] = [];
 
-// Seed in-memory history with the 5 demo ideas
+// Seed initial demo designs
 for (const idea of [...DEMO_IDEAS].reverse()) {
   engine.fabricate(idea);
 }
 
+// Lightweight per-IP sliding-window rate limiter for mutation/AI endpoints
+const rateBuckets = new Map<string, number[]>();
+function checkRateLimit(req: express.Request, res: express.Response, maxPerMin = 40): boolean {
+  const key = req.ip || 'local';
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const recent = (rateBuckets.get(key) ?? []).filter((t) => t > windowStart);
+  if (recent.length >= maxPerMin) {
+    res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment and try again.' });
+    return false;
+  }
+  recent.push(now);
+  rateBuckets.set(key, recent);
+  return true;
+}
+
+function safeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+}
+
 const app = express();
+app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 
-app.get('/api/version', (_req, res) => {
+// Security headers
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+const api = express.Router();
+
+api.get('/version', (_req, res) => {
   res.json({
     name: 'Infinity Fabricator',
     brand: BRAND,
     tagline: TAGLINE,
     version: VERSION,
     aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    integrations: EXTERNAL_INTEGRATIONS,
+    agents: MULTI_AGENT_PIPELINE,
   });
 });
 
-app.get('/api/demos', (_req, res) => {
+api.get('/demos', (_req, res) => {
   res.json({ demos: DEMO_IDEAS });
 });
 
-app.get('/api/history', (_req, res) => {
+api.get('/materials', (_req, res) => {
+  res.json({ materials: [...customMaterials, ...MATERIAL_DATABASE] });
+});
+
+api.post('/materials/recommend', (req, res) => {
+  if (!checkRateLimit(req, res, 60)) return;
+  const body = req.body ?? {};
+  const recs = recommendMaterials({
+    maxTempC: typeof body.maxTempC === 'number' && Number.isFinite(body.maxTempC) ? body.maxTempC : undefined,
+    minYieldMpa: typeof body.minYieldMpa === 'number' && Number.isFinite(body.minYieldMpa) ? body.minYieldMpa : undefined,
+    maxCostPerKg: typeof body.maxCostPerKg === 'number' && Number.isFinite(body.maxCostPerKg) ? body.maxCostPerKg : undefined,
+    outdoor: Boolean(body.outdoor),
+    chemicalExposure: Boolean(body.chemicalExposure),
+    preferLightweight: Boolean(body.preferLightweight),
+    customMaterials,
+  });
+  res.json({ recommendations: recs });
+});
+
+api.post('/materials/custom', (req, res) => {
+  if (!checkRateLimit(req, res, 25)) return;
+  const b = req.body ?? {};
+  const name = typeof b.name === 'string' ? b.name.trim().slice(0, 60) : '';
+  if (!name) {
+    res.status(400).json({ error: 'Material name is required.' });
+    return;
+  }
+  const num = (v: unknown, fallback: number, min: number, max: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const profile: MaterialProfile = {
+    id: name,
+    name,
+    category: 'custom',
+    density_g_cm3: num(b.density_g_cm3, 1.2, 0.1, 25),
+    tensile_strength_mpa: num(b.tensile_strength_mpa, 55, 1, 3000),
+    yield_strength_mpa: num(b.yield_strength_mpa, 45, 1, 2500),
+    elastic_modulus_gpa: num(b.elastic_modulus_gpa, 3.0, 0.01, 500),
+    thermal_conductivity_w_mk: num(b.thermal_conductivity_w_mk, 0.25, 0.01, 500),
+    melting_or_tg_temp_c: num(b.melting_or_tg_temp_c, 120, 20, 3500),
+    max_operating_temp_c: num(b.max_operating_temp_c, 85, -50, 2000),
+    chemical_resistance: ['low', 'moderate', 'high', 'excellent'].includes(b.chemical_resistance)
+      ? b.chemical_resistance
+      : 'moderate',
+    cost_per_kg_usd: num(b.cost_per_kg_usd, 45, 1, 5000),
+    compatible_processes: [...DEFAULT_MACHINE_PROFILES.slice(0, 3).map((m) => m.process)],
+    summary: typeof b.summary === 'string' ? b.summary.slice(0, 180) : 'User-registered custom material.',
+    data_source: 'User-entered datasheet',
+    uncertainty_note: 'Verify properties with physical test coupons prior to structural use.',
+    is_custom: true,
+  };
+  customMaterials.unshift(profile);
+  res.status(201).json({ material: profile });
+});
+
+api.get('/machines', (_req, res) => {
+  res.json({ machines: DEFAULT_MACHINE_PROFILES });
+});
+
+api.post('/analyze-requirements', (req, res) => {
+  const idea = typeof req.body?.idea === 'string' ? req.body.idea.slice(0, 2000) : '';
+  res.json(analyzeRequirements(idea));
+});
+
+api.get('/history', (_req, res) => {
   res.json({ history: engine.history });
 });
 
-app.get('/api/results/:id', (req, res) => {
-  const { id } = req.params;
+api.get('/results/:id', (req, res) => {
+  const id = safeId(req.params.id);
   const found = engine.history.find(
     (item) => item.design.design_id === id || item.result_id === id,
   );
@@ -56,9 +167,50 @@ app.get('/api/results/:id', (req, res) => {
   res.json(found);
 });
 
-app.post('/api/fabricate', (req, res) => {
-  const idea = typeof req.body?.idea === 'string' ? req.body.idea : '';
-  const name = typeof req.body?.name === 'string' ? req.body.name : undefined;
+api.get('/results/:id/analyze', (req, res) => {
+  const id = safeId(req.params.id);
+  const found = engine.history.find(
+    (item) => item.design.design_id === id || item.result_id === id,
+  );
+  if (!found) {
+    res.status(404).json({ error: 'Fabrication result not found' });
+    return;
+  }
+  const machineId = typeof req.query.machine === 'string' ? req.query.machine : 'fdm_desktop_250';
+  const machine = DEFAULT_MACHINE_PROFILES.find((m) => m.id === machineId) ?? DEFAULT_MACHINE_PROFILES[0];
+  res.json({
+    analytical: runAnalyticalEvaluation(found, { customMaterials }),
+    cost: calculateCostBreakdown(found, machine.hourly_rate_usd),
+    fit: checkMachineFit(found.design.components, machine),
+    optimizations: generateOptimizationAlternatives(found),
+  });
+});
+
+api.post('/results/:id/optimize/:variant', (req, res) => {
+  if (!checkRateLimit(req, res, 30)) return;
+  const id = safeId(req.params.id);
+  const found = engine.history.find(
+    (item) => item.design.design_id === id || item.result_id === id,
+  );
+  if (!found) {
+    res.status(404).json({ error: 'Fabrication result not found' });
+    return;
+  }
+  const alternatives = generateOptimizationAlternatives(found);
+  const chosen = alternatives.find((a) => a.id === req.params.variant);
+  if (!chosen) {
+    res.status(400).json({ error: 'Unknown optimization variant.' });
+    return;
+  }
+  const optimized = applyOptimizationVariant(found, chosen);
+  engine.history.unshift(optimized);
+  res.status(201).json(optimized);
+});
+
+api.post('/fabricate', (req, res) => {
+  if (!checkRateLimit(req, res, 40)) return;
+  const idea = typeof req.body?.idea === 'string' ? req.body.idea.slice(0, 2000) : '';
+  const name = typeof req.body?.name === 'string' ? req.body.name.slice(0, 80) : undefined;
 
   try {
     const result = engine.fabricate(idea, name);
@@ -69,9 +221,10 @@ app.post('/api/fabricate', (req, res) => {
   }
 });
 
-app.post('/api/fabricate/ai', async (req, res) => {
-  const idea = typeof req.body?.idea === 'string' ? req.body.idea.trim() : '';
-  const name = typeof req.body?.name === 'string' ? req.body.name : undefined;
+api.post('/fabricate/ai', async (req, res) => {
+  if (!checkRateLimit(req, res, 15)) return;
+  const idea = typeof req.body?.idea === 'string' ? req.body.idea.trim().slice(0, 2000) : '';
+  const name = typeof req.body?.name === 'string' ? req.body.name.slice(0, 80) : undefined;
 
   if (!idea) {
     res.status(400).json({ error: 'Idea cannot be empty' });
@@ -92,8 +245,9 @@ app.post('/api/fabricate/ai', async (req, res) => {
   }
 });
 
-app.get('/api/results/:id/export/:format', (req, res) => {
-  const { id, format } = req.params;
+api.get('/results/:id/export/:format', (req, res) => {
+  const id = safeId(req.params.id);
+  const format = String(req.params.format).toLowerCase();
   const found = engine.history.find(
     (item) => item.design.design_id === id || item.result_id === id,
   );
@@ -102,7 +256,7 @@ app.get('/api/results/:id/export/:format', (req, res) => {
     return;
   }
 
-  const designId = found.design.design_id;
+  const designId = safeId(found.design.design_id);
 
   if (format === 'json') {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -110,24 +264,36 @@ app.get('/api/results/:id/export/:format', (req, res) => {
     res.send(exportJson(found));
     return;
   }
-
   if (format === 'md' || format === 'markdown') {
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${designId}_report.md"`);
     res.send(exportMarkdown(found));
     return;
   }
-
   if (format === 'txt' || format === 'mfg') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${designId}_manufacturing.txt"`,
-    );
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_manufacturing.txt"`);
     res.send(exportManufacturingSummary(found));
     return;
   }
-
+  if (format === 'csv') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_bom.csv"`);
+    res.send(exportCsvBom(found));
+    return;
+  }
+  if (format === 'dxf') {
+    res.setHeader('Content-Type', 'application/dxf; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_drawing.dxf"`);
+    res.send(exportDxfDrawing(found));
+    return;
+  }
+  if (format === 'svg') {
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${designId}_blueprint.svg"`);
+    res.send(exportSvgDrawing(found));
+    return;
+  }
   if (format === 'gcode') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${designId}_toolpath.gcode"`);
@@ -135,11 +301,11 @@ app.get('/api/results/:id/export/:format', (req, res) => {
     return;
   }
 
-  res.status(400).json({ error: 'Unsupported export format. Use json, md, txt, or gcode.' });
+  res.status(400).json({ error: 'Unsupported export format.' });
 });
 
-app.delete('/api/history/:id', (req, res) => {
-  const { id } = req.params;
+api.delete('/history/:id', (req, res) => {
+  const id = safeId(req.params.id);
   const idx = engine.history.findIndex(
     (item) => item.design.design_id === id || item.result_id === id,
   );
@@ -150,6 +316,10 @@ app.delete('/api/history/:id', (req, res) => {
   engine.history.splice(idx, 1);
   res.json({ ok: true });
 });
+
+// Mount both versioned /api/v1 and backward-compatible /api
+app.use('/api/v1', api);
+app.use('/api', api);
 
 function resolvePort(): number {
   const portArgIdx = process.argv.indexOf('--port');

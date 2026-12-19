@@ -1,14 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MaterialType } from './lib/models.ts';
 import type { FabricationResult } from './lib/models.ts';
+import { MATERIAL_DATABASE } from './lib/materialDatabase.ts';
+import type { MaterialProfile } from './lib/materialDatabase.ts';
+import { analyzeRequirements } from './lib/requirements.ts';
+import { applyOptimizationVariant } from './lib/optimizer.ts';
+import type { OptimizationAlternative } from './lib/optimizer.ts';
 import CadViewport from './components/CadViewport.tsx';
 import SimulationView from './components/SimulationView.tsx';
+import MaterialsView from './components/MaterialsView.tsx';
 import ManufacturingView from './components/ManufacturingView.tsx';
 import LibraryView from './components/LibraryView.tsx';
 
-type NavSection = 'studio' | 'simulation' | 'manufacturing' | 'library';
+type NavSection = 'studio' | 'simulation' | 'materials' | 'manufacturing' | 'library';
 type EngineMode = 'gemini-ai' | 'parametric-core';
 
-const STORAGE_KEY = 'infinity_fabricator_custom_designs_v2';
+const STORAGE_KEY = 'infinity_fabricator_projects_v3';
+const CUSTOM_MAT_KEY = 'infinity_fabricator_custom_mats_v1';
 
 function formatDims(dims: Record<string, number>): string {
   return Object.entries(dims)
@@ -16,20 +24,18 @@ function formatDims(dims: Record<string, number>): string {
     .join(' × ');
 }
 
-function loadSavedDesigns(): FabricationResult[] {
+function loadJson<T>(key: string, fallback: T): T {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-function saveCustomDesigns(items: FabricationResult[]) {
+function saveJson(key: string, value: unknown) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, 30)));
+    window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // ignore storage quota errors
   }
@@ -43,9 +49,13 @@ export default function App() {
   const [aiConfigured, setAiConfigured] = useState(false);
 
   const [history, setHistory] = useState<FabricationResult[]>([]);
+  const [customMaterials, setCustomMaterials] = useState<MaterialProfile[]>(() =>
+    loadJson<MaterialProfile[]>(CUSTOM_MAT_KEY, []),
+  );
   const [demos, setDemos] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedComponentIndex, setSelectedComponentIndex] = useState<number | null>(null);
+  const [showParamEditor, setShowParamEditor] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -58,9 +68,9 @@ export default function App() {
     async function init() {
       try {
         const [verRes, histRes, demoRes] = await Promise.all([
-          fetch('/api/version'),
-          fetch('/api/history'),
-          fetch('/api/demos'),
+          fetch('/api/v1/version'),
+          fetch('/api/v1/history'),
+          fetch('/api/v1/demos'),
         ]);
         if (!verRes.ok || !histRes.ok || !demoRes.ok) {
           throw new Error('Unable to load initial fabrication data.');
@@ -72,11 +82,9 @@ export default function App() {
         if (cancelled) return;
         const hasAi = Boolean(verData.aiConfigured);
         setAiConfigured(hasAi);
-        if (hasAi) {
-          setEngineMode('gemini-ai');
-        }
+        if (hasAi) setEngineMode('gemini-ai');
 
-        const savedLocal = loadSavedDesigns();
+        const savedLocal = loadJson<FabricationResult[]>(STORAGE_KEY, []);
         const serverIds = new Set(histData.history.map((h) => h.design.design_id));
         const merged = [
           ...savedLocal.filter((item) => !serverIds.has(item.design.design_id)),
@@ -102,8 +110,22 @@ export default function App() {
     };
   }, []);
 
+  const allMaterials = useMemo(
+    () => [...customMaterials, ...MATERIAL_DATABASE],
+    [customMaterials],
+  );
+
+  const reqAnalysis = useMemo(
+    () => (idea.trim().length > 6 ? analyzeRequirements(idea) : null),
+    [idea],
+  );
+
   const selected =
     history.find((item) => item.design.design_id === selectedId) ?? history[0] ?? null;
+
+  function persistProjects(next: FabricationResult[]) {
+    saveJson(STORAGE_KEY, next.slice(0, 40));
+  }
 
   function focusNewDesign() {
     setActiveNav('studio');
@@ -124,7 +146,7 @@ export default function App() {
     setError(null);
     setSubmitting(true);
     try {
-      const endpoint = engineMode === 'gemini-ai' ? '/api/fabricate/ai' : '/api/fabricate';
+      const endpoint = engineMode === 'gemini-ai' ? '/api/v1/fabricate/ai' : '/api/v1/fabricate';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -140,7 +162,7 @@ export default function App() {
 
       setHistory((prev) => {
         const next = [data, ...prev];
-        saveCustomDesigns([data, ...loadSavedDesigns()]);
+        persistProjects(next);
         return next;
       });
       setSelectedId(data.design.design_id);
@@ -155,15 +177,148 @@ export default function App() {
     }
   }
 
+  function updateSelectedParam(patch: {
+    length?: number;
+    width?: number;
+    height?: number;
+    wall?: number;
+    material?: string;
+  }) {
+    if (!selected) return;
+    setHistory((prev) => {
+      const next = prev.map((item) => {
+        if (item.design.design_id !== selected.design.design_id) return item;
+        const oldL = item.design.overall_dimensions_mm.length ?? 100;
+        const oldW = item.design.overall_dimensions_mm.width ?? 80;
+        const oldH = item.design.overall_dimensions_mm.height ?? 40;
+        const newL = patch.length ?? oldL;
+        const newW = patch.width ?? oldW;
+        const newH = patch.height ?? oldH;
+        const sx = newL / Math.max(1, oldL);
+        const sz = newW / Math.max(1, oldW);
+        const sy = newH / Math.max(1, oldH);
+
+        return {
+          ...item,
+          design: {
+            ...item.design,
+            overall_dimensions_mm: { length: newL, width: newW, height: newH },
+            components: item.design.components.map((c) => {
+              const nextDims = { ...c.dimensions_mm };
+              if ('length' in nextDims) nextDims.length = Number((nextDims.length * sx).toFixed(1));
+              if ('width' in nextDims) nextDims.width = Number((nextDims.width * sz).toFixed(1));
+              if ('height' in nextDims) nextDims.height = Number((nextDims.height * sy).toFixed(1));
+              if ('diameter' in nextDims) nextDims.diameter = Number((nextDims.diameter * ((sx + sz) / 2)).toFixed(1));
+              return {
+                ...c,
+                material: (patch.material as MaterialType) ?? c.material,
+                dimensions_mm: nextDims,
+                cad: c.cad
+                  ? {
+                      ...c.cad,
+                      wall_thickness_mm:
+                        patch.wall !== undefined ? patch.wall : c.cad.wall_thickness_mm,
+                    }
+                  : undefined,
+              };
+            }),
+          },
+        };
+      });
+      persistProjects(next);
+      return next;
+    });
+  }
+
+  function handleApplyOptimization(variant: OptimizationAlternative) {
+    if (!selected) return;
+    const optimized = applyOptimizationVariant(selected, variant);
+    setHistory((prev) => {
+      const next = [optimized, ...prev];
+      persistProjects(next);
+      return next;
+    });
+    setSelectedId(optimized.design.design_id);
+    setSelectedComponentIndex(null);
+    setActiveNav('studio');
+  }
+
+  function handleDuplicate(item: FabricationResult) {
+    const dupId = `${item.design.design_id.slice(0, 5)}c${Math.floor(Math.random() * 90 + 10)}`;
+    const now = new Date().toISOString().replace(/Z$/, '');
+    const copy: FabricationResult = {
+      ...item,
+      result_id: dupId,
+      generated_at: now,
+      design: {
+        ...item.design,
+        design_id: dupId,
+        title: `${item.design.title} (Copy)`,
+        created_at: now,
+      },
+      plan: { ...item.plan, design_id: dupId },
+    };
+    setHistory((prev) => {
+      const next = [copy, ...prev];
+      persistProjects(next);
+      return next;
+    });
+  }
+
+  function handleImportBundle(items: FabricationResult[]) {
+    setHistory((prev) => {
+      const existing = new Set(prev.map((p) => p.design.design_id));
+      const fresh = items.filter((i) => i.design?.design_id && !existing.has(i.design.design_id));
+      const next = [...fresh, ...prev];
+      persistProjects(next);
+      if (fresh[0]) setSelectedId(fresh[0].design.design_id);
+      return next;
+    });
+  }
+
+  async function handleAddCustomMaterial(
+    mat: Omit<MaterialProfile, 'id' | 'compatible_processes' | 'data_source' | 'uncertainty_note' | 'is_custom'>,
+  ) {
+    try {
+      const res = await fetch('/api/v1/materials/custom', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mat),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { material: MaterialProfile };
+        setCustomMaterials((prev) => {
+          const next = [data.material, ...prev];
+          saveJson(CUSTOM_MAT_KEY, next);
+          return next;
+        });
+      }
+    } catch {
+      const localMat: MaterialProfile = {
+        ...mat,
+        id: mat.name,
+        compatible_processes: [],
+        data_source: 'User-entered datasheet',
+        uncertainty_note: 'Verify properties with physical test coupons.',
+        is_custom: true,
+      };
+      setCustomMaterials((prev) => {
+        const next = [localMat, ...prev];
+        saveJson(CUSTOM_MAT_KEY, next);
+        return next;
+      });
+    }
+  }
+
   async function handleDelete(id: string) {
     try {
-      await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await fetch(`/api/v1/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch {
-      // Remove locally even if already missing on server
+      // Remove locally even if missing on server
     }
     setHistory((prev) => {
       const next = prev.filter((item) => item.design.design_id !== id);
-      saveCustomDesigns(loadSavedDesigns().filter((item) => item.design.design_id !== id));
+      persistProjects(next);
       if (selectedId === id) {
         setSelectedId(next[0]?.design.design_id ?? null);
         setSelectedComponentIndex(null);
@@ -172,9 +327,12 @@ export default function App() {
     });
   }
 
-  function handleExport(id: string, format: 'json' | 'md' | 'txt' | 'gcode') {
+  function handleExport(
+    id: string,
+    format: 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'dxf' | 'svg',
+  ) {
     const link = document.createElement('a');
-    link.href = `/api/results/${encodeURIComponent(id)}/export/${format}`;
+    link.href = `/api/v1/results/${encodeURIComponent(id)}/export/${format}`;
     link.download = '';
     document.body.appendChild(link);
     link.click();
@@ -184,11 +342,13 @@ export default function App() {
   const navItems: Array<{ id: NavSection; label: string }> = [
     { id: 'studio', label: 'CAD Studio' },
     { id: 'simulation', label: 'Simulation' },
+    { id: 'materials', label: 'Materials' },
     { id: 'manufacturing', label: 'Manufacturing' },
     { id: 'library', label: 'Library' },
   ];
 
   const primaryMaterial = selected?.design.components[0]?.material ?? 'PLA';
+  const curWall = selected?.design.components[0]?.cad?.wall_thickness_mm ?? 3.2;
 
   return (
     <div className="min-h-screen bg-[#06080f] text-[#dce2ee]">
@@ -233,7 +393,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* Mobile nav fallback */}
         <nav className="flex items-center gap-5 overflow-x-auto border-t border-[#141d30] px-6 py-2 md:hidden">
           {navItems.map((item) => (
             <button
@@ -253,7 +412,6 @@ export default function App() {
       <main className="mx-auto max-w-[1440px] px-6 py-8">
         {activeNav === 'studio' && (
           <div className="space-y-8">
-            {/* Compact Hero + Idea Composer */}
             <section className="space-y-5">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div className="max-w-2xl">
@@ -264,11 +422,10 @@ export default function App() {
                     AI That Builds the Physical World
                   </h1>
                   <p className="mt-2 text-sm leading-relaxed text-[#98a8c2]">
-                    Cloud Dynasty · Convert natural-language ideas into engineering specifications, interactive 3D CAD models, simulations, and robotic manufacturing plans.
+                    Cloud Dynasty · Beyond Boundaries. Beyond Time. From natural language to parametric CAD, analytical engineering checks, material intelligence, and manufacturing plans.
                   </p>
                 </div>
 
-                {/* Engine Mode Segmented Control */}
                 <div className="flex items-center gap-0.5 rounded-lg border border-[#1f2c48] bg-[#0b1120] p-1 shrink-0">
                   <button
                     type="button"
@@ -316,7 +473,7 @@ export default function App() {
                       type="text"
                       value={idea}
                       onChange={(e) => setIdea(e.target.value)}
-                      placeholder="Describe an object, dimensions, and material (e.g., Aluminum sensor bracket 80mm x 40mm)"
+                      placeholder="Describe an object, dimensions, material, environment, and load..."
                       className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-4 py-2.5 text-sm text-[#eef2f9] placeholder-[#657591] focus:border-[#C8A96B] focus:outline-none"
                     />
                   </div>
@@ -344,7 +501,16 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Sample prompts */}
+                {/* Clarification questions surfaced automatically when key specs are missing */}
+                {reqAnalysis && reqAnalysis.clarification_questions.length > 0 && (
+                  <div className="mt-3 rounded-lg border border-[#233252] bg-[#080d18] px-4 py-2.5 text-xs text-[#98a8c2]">
+                    <span className="font-medium text-[#C8A96B]">
+                      Spec completeness {reqAnalysis.completeness_pct}% ({reqAnalysis.detected_language_hint}):
+                    </span>{' '}
+                    {reqAnalysis.clarification_questions[0]}
+                  </div>
+                )}
+
                 <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
                   <span className="text-[#7888a3]">Examples:</span>
                   {demos.map((demo, idx) => (
@@ -370,7 +536,6 @@ export default function App() {
               </form>
             </section>
 
-            {/* Primary 3D CAD Viewport */}
             {loading ? (
               <div className="flex h-[560px] items-center justify-center rounded-xl border border-[#1f2c48] bg-[#080d18] text-sm text-[#8fa0bc]">
                 Initializing CAD Studio...
@@ -387,63 +552,124 @@ export default function App() {
                   onSelectComponent={setSelectedComponentIndex}
                 />
 
-                {/* Unboxed Key Specifications Strip */}
-                <div className="grid grid-cols-2 gap-6 border-y border-[#1b273e] py-5 sm:grid-cols-3 lg:grid-cols-6">
-                  <div>
-                    <p className="text-xs text-[#8394b0]">Primary Material</p>
-                    <p className="mt-1 text-base font-medium text-[#f1f4fa]">{primaryMaterial}</p>
+                {/* Key Metrics Strip + Live Parameter Editor Toggle */}
+                <div className="flex flex-wrap items-center justify-between gap-6 border-y border-[#1b273e] py-5">
+                  <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6">
+                    <div>
+                      <p className="text-xs text-[#8394b0]">Primary Material</p>
+                      <p className="mt-1 text-base font-medium text-[#f1f4fa]">{primaryMaterial}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#8394b0]">Complexity</p>
+                      <p className="mt-1 text-base font-medium capitalize text-[#f1f4fa]">
+                        {selected.design.complexity}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#8394b0]">Components</p>
+                      <p className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {selected.design.components.length}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#8394b0]">Est. Total Cost</p>
+                      <p className="mt-1 text-base font-medium text-[#C8A96B] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                        ${selected.plan.estimated_total_cost_usd.toFixed(2)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#8394b0]">Est. Build Time</p>
+                      <p className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {selected.plan.estimated_total_time_hours.toFixed(1)} h
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#8394b0]">Safety Margin</p>
+                      <p className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {(selected.simulation.safety_factor ?? 1.8).toFixed(2)}× FoS
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs text-[#8394b0]">Complexity</p>
-                    <p className="mt-1 text-base font-medium capitalize text-[#f1f4fa]">
-                      {selected.design.complexity}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#8394b0]">Components</p>
-                    <p
-                      className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums"
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                    >
-                      {selected.design.components.length}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#8394b0]">Est. Total Cost</p>
-                    <p
-                      className="mt-1 text-base font-medium text-[#C8A96B] tabular-nums"
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                    >
-                      ${selected.plan.estimated_total_cost_usd.toFixed(2)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#8394b0]">Est. Build Time</p>
-                    <p
-                      className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums"
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                    >
-                      {selected.plan.estimated_total_time_hours.toFixed(1)} h
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#8394b0]">Integrity Score</p>
-                    <p
-                      className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums"
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                    >
-                      {selected.simulation.structural_integrity_score.toFixed(2)} / 1.00
-                    </p>
-                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowParamEditor((v) => !v)}
+                    className="rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-4 py-2 text-xs font-medium text-[#dce2ee] transition hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+                  >
+                    {showParamEditor ? 'Hide Parameters' : 'Edit CAD Parameters'}
+                  </button>
                 </div>
 
-                {/* Interactive Component Breakdown + Quick Switcher */}
+                {/* Live Parametric CAD Editor */}
+                {showParamEditor && (
+                  <section className="grid grid-cols-1 gap-4 rounded-xl border border-[#263657] bg-[#0b1120] p-5 sm:grid-cols-2 lg:grid-cols-5">
+                    <label className="text-xs text-[#98a8c2]">
+                      Length ({(selected.design.overall_dimensions_mm.length ?? 100).toFixed(0)} mm)
+                      <input
+                        type="range"
+                        min={30}
+                        max={300}
+                        value={selected.design.overall_dimensions_mm.length ?? 100}
+                        onChange={(e) => updateSelectedParam({ length: Number(e.target.value) })}
+                        className="mt-2 block w-full accent-[#C8A96B]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#98a8c2]">
+                      Width ({(selected.design.overall_dimensions_mm.width ?? 80).toFixed(0)} mm)
+                      <input
+                        type="range"
+                        min={25}
+                        max={260}
+                        value={selected.design.overall_dimensions_mm.width ?? 80}
+                        onChange={(e) => updateSelectedParam({ width: Number(e.target.value) })}
+                        className="mt-2 block w-full accent-[#C8A96B]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#98a8c2]">
+                      Height ({(selected.design.overall_dimensions_mm.height ?? 40).toFixed(0)} mm)
+                      <input
+                        type="range"
+                        min={8}
+                        max={180}
+                        value={selected.design.overall_dimensions_mm.height ?? 40}
+                        onChange={(e) => updateSelectedParam({ height: Number(e.target.value) })}
+                        className="mt-2 block w-full accent-[#C8A96B]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#98a8c2]">
+                      Wall ({curWall.toFixed(1)} mm)
+                      <input
+                        type="range"
+                        min={1.2}
+                        max={10}
+                        step={0.2}
+                        value={curWall}
+                        onChange={(e) => updateSelectedParam({ wall: Number(e.target.value) })}
+                        className="mt-2 block w-full accent-[#C8A96B]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#98a8c2]">
+                      Primary Material
+                      <select
+                        value={primaryMaterial}
+                        onChange={(e) => updateSelectedParam({ material: e.target.value })}
+                        className="mt-1.5 block w-full rounded-md border border-[#263657] bg-[#070b14] px-2.5 py-1.5 text-xs text-white focus:border-[#C8A96B] focus:outline-none"
+                      >
+                        {Object.values(MaterialType).map((mat) => (
+                          <option key={mat} value={mat}>
+                            {mat}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </section>
+                )}
+
+                {/* Component Breakdown + Recent Designs */}
                 <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
                   <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-8">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <h2 className="text-base font-semibold text-[#f1f4fa]">
-                        Assembly Components
-                      </h2>
+                      <h2 className="text-base font-semibold text-[#f1f4fa]">Assembly Components</h2>
                       <p className="text-xs text-[#8394b0]">
                         Select a row to highlight the part in the 3D viewport
                       </p>
@@ -471,10 +697,7 @@ export default function App() {
                                   isSel ? 'bg-[#17223a]' : 'hover:bg-[#10182b]'
                                 }`}
                               >
-                                <td
-                                  className="py-3 pr-4 text-xs text-[#C8A96B] tabular-nums"
-                                  style={{ fontFamily: 'var(--font-mono)' }}
-                                >
+                                <td className="py-3 pr-4 text-xs text-[#C8A96B] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
                                   {comp.assembly_order}
                                 </td>
                                 <td className="py-3 pr-4">
@@ -483,16 +706,10 @@ export default function App() {
                                 </td>
                                 <td className="py-3 pr-4 text-[#dce2ee]">{comp.material}</td>
                                 <td className="py-3 pr-4 text-[#a8b6cc]">{comp.process}</td>
-                                <td
-                                  className="py-3 pr-4 text-right text-xs text-[#b7c5dc] tabular-nums"
-                                  style={{ fontFamily: 'var(--font-mono)' }}
-                                >
+                                <td className="py-3 pr-4 text-right text-xs text-[#b7c5dc] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
                                   {formatDims(comp.dimensions_mm)}
                                 </td>
-                                <td
-                                  className="py-3 text-right text-[#f1f4fa] tabular-nums"
-                                  style={{ fontFamily: 'var(--font-mono)' }}
-                                >
+                                <td className="py-3 text-right text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
                                   {comp.quantity}
                                 </td>
                               </tr>
@@ -503,7 +720,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Quick Recent Designs Switcher */}
                   <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-4">
                     <div className="flex items-baseline justify-between gap-2">
                       <h2 className="text-base font-semibold text-[#f1f4fa]">Recent Designs</h2>
@@ -529,22 +745,14 @@ export default function App() {
                               className="flex w-full items-center justify-between gap-3 py-3 text-left transition hover:text-white"
                             >
                               <div className="min-w-0">
-                                <p
-                                  className={`truncate text-sm font-medium ${
-                                    active ? 'text-[#C8A96B]' : 'text-[#dce2ee]'
-                                  }`}
-                                >
+                                <p className={`truncate text-sm font-medium ${active ? 'text-[#C8A96B]' : 'text-[#dce2ee]'}`}>
                                   {item.design.title}
                                 </p>
                                 <p className="mt-0.5 text-xs text-[#7f8fa8]">
-                                  {item.design.components[0]?.material ?? 'PLA'} ·{' '}
-                                  {item.design.components.length} parts
+                                  {item.design.components[0]?.material ?? 'PLA'} · {item.design.components.length} parts
                                 </p>
                               </div>
-                              <span
-                                className="text-xs text-[#98a8c2] tabular-nums shrink-0"
-                                style={{ fontFamily: 'var(--font-mono)' }}
-                              >
+                              <span className="text-xs text-[#98a8c2] tabular-nums shrink-0" style={{ fontFamily: 'var(--font-mono)' }}>
                                 ${item.plan.estimated_total_cost_usd.toFixed(2)}
                               </span>
                             </button>
@@ -559,7 +767,20 @@ export default function App() {
           </div>
         )}
 
-        {activeNav === 'simulation' && selected && <SimulationView result={selected} />}
+        {activeNav === 'simulation' && selected && (
+          <SimulationView
+            result={selected}
+            customMaterials={customMaterials}
+            onApplyOptimization={handleApplyOptimization}
+          />
+        )}
+
+        {activeNav === 'materials' && (
+          <MaterialsView
+            materials={allMaterials}
+            onAddCustomMaterial={handleAddCustomMaterial}
+          />
+        )}
 
         {activeNav === 'manufacturing' && selected && (
           <ManufacturingView result={selected} onExport={handleExport} />
@@ -574,7 +795,9 @@ export default function App() {
               setSelectedComponentIndex(null);
               setActiveNav('studio');
             }}
+            onDuplicate={handleDuplicate}
             onDelete={(id) => void handleDelete(id)}
+            onImportBundle={handleImportBundle}
           />
         )}
       </main>
@@ -583,7 +806,7 @@ export default function App() {
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 text-xs text-[#7c8ca6]">
           <p>Cloud Dynasty — Infinity Fabricator · Beyond Boundaries. Beyond Time.</p>
           <p>
-            Prototype generative design system. Obtain professional engineering review before physical production.
+            Prototype engineering platform. Obtain certified engineering review prior to physical production.
           </p>
         </div>
       </footer>

@@ -1,22 +1,28 @@
-import { useMemo, useState } from 'react';
-import { Trash2, ArrowUpRight } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Trash2, ArrowUpRight, Copy, Upload, Download } from 'lucide-react';
 import type { FabricationResult } from '../lib/models.ts';
 
 interface LibraryViewProps {
   history: FabricationResult[];
   activeId: string | null;
   onOpenDesign: (id: string) => void;
+  onDuplicate: (item: FabricationResult) => void;
   onDelete: (id: string) => void;
+  onImportBundle: (items: FabricationResult[]) => void;
 }
 
 export default function LibraryView({
   history,
   activeId,
   onOpenDesign,
+  onDuplicate,
   onDelete,
+  onImportBundle,
 }: LibraryViewProps) {
   const [materialFilter, setMaterialFilter] = useState<string>('All');
   const [search, setSearch] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const materials = useMemo(() => {
     const set = new Set<string>();
@@ -42,6 +48,56 @@ export default function LibraryView({
     });
   }, [history, materialFilter, search]);
 
+  function handleExportBundle() {
+    const blob = new Blob([JSON.stringify({ version: '1.0', projects: history }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'infinity_fabricator_projects.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    try {
+      if (file.size > 5 * 1024 * 1024) {
+        throw new Error('Backup file exceeds the 5 MB import limit.');
+      }
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawList: unknown[] = Array.isArray(parsed?.projects)
+        ? parsed.projects
+        : parsed?.design && parsed?.plan
+          ? [parsed]
+          : [];
+      const list = rawList.filter((item): item is FabricationResult => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Partial<FabricationResult>;
+        return Boolean(
+          typeof rec.design?.design_id === 'string' &&
+            typeof rec.design?.title === 'string' &&
+            Array.isArray(rec.design?.components) &&
+            Array.isArray(rec.plan?.materials),
+        );
+      });
+      if (list.length === 0) {
+        throw new Error('File does not contain valid Infinity Fabricator project records.');
+      }
+      onImportBundle(list);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Unable to parse project JSON.');
+    } finally {
+      e.target.value = '';
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2c48] pb-5">
@@ -50,23 +106,53 @@ export default function LibraryView({
             className="text-3xl font-semibold text-[#f1f4fa]"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            Design Library
+            Project Library & Backups
           </h2>
           <p className="mt-1 text-sm text-[#98a8c2]">
-            {history.length} saved fabrication {history.length === 1 ? 'package' : 'packages'}
+            {history.length} saved fabrication {history.length === 1 ? 'package' : 'packages'} · Auto-persisted in browser storage
           </p>
         </div>
 
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search designs or materials..."
-          className="w-full rounded-lg border border-[#263657] bg-[#080d18] px-3.5 py-2 text-sm text-[#e6ecf7] placeholder-[#677894] focus:border-[#C8A96B] focus:outline-none sm:w-72"
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search designs or materials..."
+            className="w-full rounded-lg border border-[#263657] bg-[#080d18] px-3.5 py-2 text-sm text-[#e6ecf7] placeholder-[#677894] focus:border-[#C8A96B] focus:outline-none sm:w-64"
+          />
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#263657] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Import
+          </button>
+          <button
+            type="button"
+            onClick={handleExportBundle}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8A96B]/60 bg-[#C8A96B]/15 px-3 py-2 text-xs font-medium text-[#e6cc96] hover:bg-[#C8A96B] hover:text-[#080c15] whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Backup JSON
+          </button>
+        </div>
       </div>
 
-      {/* Interactive material filter buttons */}
+      {importError && (
+        <p className="rounded-lg border border-red-500/40 bg-red-950/30 px-3.5 py-2 text-xs text-red-300">
+          {importError}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-1.5">
         {materials.map((mat) => (
           <button
@@ -119,14 +205,18 @@ export default function LibraryView({
                 </div>
 
                 <div className="mt-5 flex items-center justify-between border-t border-[#1c2840] pt-4">
-                  <span
-                    className="text-xs text-[#b7c5dc] tabular-nums"
-                    style={{ fontFamily: 'var(--font-mono)' }}
-                  >
-                    {item.design.components.length} parts · $
-                    {item.plan.estimated_total_cost_usd.toFixed(2)}
+                  <span className="text-xs text-[#b7c5dc] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                    {item.design.components.length} parts · ${item.plan.estimated_total_cost_usd.toFixed(2)}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onDuplicate(item)}
+                      aria-label={`Duplicate ${item.design.title}`}
+                      className="rounded-md p-1.5 text-[#7f8fa8] transition hover:bg-[#1a2640] hover:text-white"
+                    >
+                      <Copy className="h-4 w-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onDelete(item.design.design_id)}

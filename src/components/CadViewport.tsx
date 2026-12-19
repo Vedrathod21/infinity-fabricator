@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import {
   ChevronDown,
   ChevronUp,
@@ -85,7 +86,7 @@ export default function CadViewport({
   const sceneApiRef = useRef<{
     rebuild: (res: FabricationResult, mode: ViewportRenderMode, sel: number | null) => void;
     setCameraPreset: (preset: CameraPreset) => void;
-    exportMesh: (format: 'stl' | 'obj', onlySelected: boolean) => void;
+    exportMesh: (format: 'stl' | 'obj' | 'glb', onlySelected: boolean) => void;
     requestRender: () => void;
   } | null>(null);
 
@@ -333,7 +334,7 @@ export default function CadViewport({
       }
     }
 
-    function exportMesh(format: 'stl' | 'obj', onlySelected: boolean) {
+    function exportMesh(format: 'stl' | 'obj' | 'glb', onlySelected: boolean) {
       if (!currentAssembly) return;
       let targetObj: THREE.Object3D = currentAssembly.root;
       let suffix = 'assembly';
@@ -356,12 +357,29 @@ export default function CadViewport({
           new Blob([copy], { type: 'application/octet-stream' }),
           `${id}_${suffix}.stl`,
         );
-      } else {
+      } else if (format === 'obj') {
         const exporter = new OBJExporter();
         const objText = exporter.parse(targetObj);
         triggerDownload(
           new Blob([objText], { type: 'text/plain;charset=utf-8' }),
           `${id}_${suffix}.obj`,
+        );
+      } else {
+        const exporter = new GLTFExporter();
+        exporter.parse(
+          targetObj,
+          (output) => {
+            if (output instanceof ArrayBuffer) {
+              triggerDownload(
+                new Blob([output], { type: 'model/gltf-binary' }),
+                `${id}_${suffix}.glb`,
+              );
+            }
+          },
+          () => {
+            // ignore export error
+          },
+          { binary: true },
         );
       }
     }
@@ -645,6 +663,14 @@ export default function CadViewport({
               >
                 <Download className="h-3 w-3" />
                 OBJ
+              </button>
+              <button
+                type="button"
+                onClick={() => sceneApiRef.current?.exportMesh('glb', false)}
+                className="inline-flex items-center gap-1 rounded border border-[#2b3f66] bg-[#10192b] px-2.5 py-1 text-[11px] font-medium text-[#c2cde0] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3 w-3" />
+                GLB
               </button>
             </div>
           </div>

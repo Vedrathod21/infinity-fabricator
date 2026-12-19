@@ -1,124 +1,209 @@
+import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
+import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from '../lib/machines.ts';
+import { calculateCostBreakdown } from '../lib/engineeringPhysics.ts';
+import { EXTERNAL_INTEGRATIONS, MULTI_AGENT_PIPELINE } from '../lib/integrations.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
 interface ManufacturingViewProps {
   result: FabricationResult;
-  onExport: (id: string, format: 'json' | 'md' | 'txt' | 'gcode') => void;
+  onExport: (id: string, format: 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'dxf' | 'svg') => void;
 }
 
 export default function ManufacturingView({ result, onExport }: ManufacturingViewProps) {
   const { design, plan } = result;
   const designId = design.design_id;
+  const [machineId, setMachineId] = useState(DEFAULT_MACHINE_PROFILES[0].id);
+
+  const machine = useMemo(
+    () => DEFAULT_MACHINE_PROFILES.find((m) => m.id === machineId) ?? DEFAULT_MACHINE_PROFILES[0],
+    [machineId],
+  );
+  const fit = useMemo(() => checkMachineFit(design.components, machine), [design.components, machine]);
+  const cost = useMemo(
+    () => calculateCostBreakdown(result, machine.hourly_rate_usd),
+    [result, machine.hourly_rate_usd],
+  );
 
   return (
     <div className="space-y-8">
-      {/* Header strip + Export actions */}
+      {/* Header + Export Center */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2c48] pb-5">
         <div>
           <h2
             className="text-3xl font-semibold text-[#f1f4fa]"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            Manufacturing Package
+            Manufacturing Planner & Export Center
           </h2>
           <p className="mt-1 text-sm text-[#98a8c2] tabular-nums">
-            {design.title} · {plan.estimated_total_time_hours.toFixed(1)} h total · $
-            {plan.estimated_total_cost_usd.toFixed(2)} est.
+            {design.title} · {plan.estimated_total_time_hours.toFixed(1)} h · {cost.energy_kwh_est} kWh est.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onExport(designId, 'gcode')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#C8A96B] px-4 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
+            onClick={() => onExport(designId, 'dxf')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#C8A96B] px-3.5 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
-            Download G-Code
+            DXF
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(designId, 'svg')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            SVG Drawing
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(designId, 'csv')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            CSV BOM
+          </button>
+          <button
+            type="button"
+            onClick={() => onExport(designId, 'gcode')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+          >
+            G-Code
           </button>
           <button
             type="button"
             onClick={() => onExport(designId, 'md')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3.5 py-2 text-xs font-medium text-[#dce2ee] transition hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
-            Markdown Report
-          </button>
-          <button
-            type="button"
-            onClick={() => onExport(designId, 'txt')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3.5 py-2 text-xs font-medium text-[#dce2ee] transition hover:border-[#C8A96B] whitespace-nowrap shrink-0"
-          >
-            Shop Summary
+            Markdown
           </button>
           <button
             type="button"
             onClick={() => onExport(designId, 'json')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3.5 py-2 text-xs font-medium text-[#dce2ee] transition hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
-            JSON Spec
+            JSON
           </button>
         </div>
       </div>
 
-      {/* Bill of Materials Table */}
+      {/* Machine Profile & DFM Fit Check */}
       <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
-        <h3 className="text-base font-semibold text-[#f1f4fa]">Material Requirements</h3>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#1c2840] text-xs text-[#8394b0]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-base font-semibold text-[#f1f4fa]">Machine Profile & Envelope Check</h3>
+            <p className="mt-1 text-xs text-[#8fa0bc]">
+              {machine.notes} Tolerance ±{machine.tolerance_mm} mm · Min wall {machine.min_wall_mm} mm · ${machine.hourly_rate_usd}/hr
+            </p>
+          </div>
+          <select
+            value={machineId}
+            onChange={(e) => setMachineId(e.target.value)}
+            className="rounded-lg border border-[#263657] bg-[#070b14] px-3 py-2 text-xs text-[#f1f4fa] focus:border-[#C8A96B] focus:outline-none"
+          >
+            {DEFAULT_MACHINE_PROFILES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.build_volume_mm.x}×{m.build_volume_mm.y}×{m.build_volume_mm.z} mm)
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[#1c2840] pt-4 text-sm sm:grid-cols-3">
+          <div>
+            <p className="text-xs text-[#8394b0]">Envelope Fit</p>
+            <p className={`mt-1 font-medium ${fit.fits_all_parts ? 'text-[#C8A96B]' : 'text-red-300'}`}>
+              {fit.fits_all_parts ? 'All parts fit build volume' : `${fit.oversized_parts.length} part(s) oversized`}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#8394b0]">Process Compatibility</p>
+            <p className={`mt-1 font-medium ${fit.process_mismatch_parts.length === 0 ? 'text-[#f1f4fa]' : 'text-[#e8c68a]'}`}>
+              {fit.process_mismatch_parts.length === 0
+                ? 'Process matched'
+                : `${fit.process_mismatch_parts.length} process mismatch(es)`}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#8394b0]">Minimum Wall Check</p>
+            <p className={`mt-1 font-medium ${fit.wall_warnings.length === 0 ? 'text-[#f1f4fa]' : 'text-[#e8c68a]'}`}>
+              {fit.wall_warnings.length === 0
+                ? 'Walls meet threshold'
+                : `${fit.wall_warnings.length} thin wall warning(s)`}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Cost Breakdown & Batch Tiers */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+          <h3 className="text-base font-semibold text-[#f1f4fa]">Unit Cost Breakdown</h3>
+          <dl className="mt-4 space-y-2.5 text-sm tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+            <div className="flex justify-between">
+              <dt className="text-[#98a8c2]" style={{ fontFamily: 'var(--font-sans)' }}>Raw Material</dt>
+              <dd>${cost.material_cost_usd.toFixed(2)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-[#98a8c2]" style={{ fontFamily: 'var(--font-sans)' }}>Machine Time ({machine.hourly_rate_usd}/hr)</dt>
+              <dd>${cost.machine_time_usd.toFixed(2)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-[#98a8c2]" style={{ fontFamily: 'var(--font-sans)' }}>Post-Processing & Assembly</dt>
+              <dd>${cost.post_processing_usd.toFixed(2)}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-[#98a8c2]" style={{ fontFamily: 'var(--font-sans)' }}>Overhead & Consumables</dt>
+              <dd>${cost.overhead_usd.toFixed(2)}</dd>
+            </div>
+            <div className="flex justify-between border-t border-[#1c2840] pt-3 text-base font-semibold text-[#C8A96B]">
+              <dt style={{ fontFamily: 'var(--font-sans)' }}>Estimated Unit Cost</dt>
+              <dd>${cost.unit_total_usd.toFixed(2)}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+          <h3 className="text-base font-semibold text-[#f1f4fa]">Batch Production Estimate</h3>
+          <table className="mt-4 w-full text-left text-sm tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+            <thead className="border-b border-[#1c2840] text-xs text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>
               <tr>
-                <th className="py-2.5 pr-4 font-medium">Material</th>
-                <th className="py-2.5 pr-4 font-medium text-right">Quantity</th>
-                <th className="py-2.5 pr-4 font-medium text-right">Est. Cost</th>
-                <th className="py-2.5 pr-4 font-medium">Supplier Hint</th>
-                <th className="py-2.5 font-medium">Notes</th>
+                <th className="py-2 font-medium">Quantity</th>
+                <th className="py-2 font-medium text-right">Discount</th>
+                <th className="py-2 font-medium text-right">Unit</th>
+                <th className="py-2 font-medium text-right">Batch Total</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#172136]">
-              {plan.materials.map((m) => (
-                <tr key={m.material}>
-                  <td className="py-3 pr-4 font-medium text-[#f1f4fa]">{m.material}</td>
-                  <td
-                    className="py-3 pr-4 text-right text-[#dce2ee] tabular-nums"
-                    style={{ fontFamily: 'var(--font-mono)' }}
-                  >
-                    {m.quantity_grams.toFixed(1)} g
-                  </td>
-                  <td
-                    className="py-3 pr-4 text-right text-[#C8A96B] tabular-nums"
-                    style={{ fontFamily: 'var(--font-mono)' }}
-                  >
-                    ${m.estimated_cost_usd.toFixed(2)}
-                  </td>
-                  <td className="py-3 pr-4 text-[#a8b6cc]">{m.supplier_hint}</td>
-                  <td className="py-3 text-[#8394b0]">{m.notes}</td>
+            <tbody className="divide-y divide-[#162034]">
+              {cost.batch_tiers.map((tier) => (
+                <tr key={tier.qty}>
+                  <td className="py-2.5 text-[#f1f4fa]">{tier.qty} units</td>
+                  <td className="py-2.5 text-right text-[#8bb8ee]">{tier.discount_pct}%</td>
+                  <td className="py-2.5 text-right">${tier.unit_usd.toFixed(2)}</td>
+                  <td className="py-2.5 text-right text-[#C8A96B]">${tier.total_usd.toFixed(2)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* Process Sequence & Robotic Instructions */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Process Sequence</h3>
-          <ol className="mt-4 space-y-2.5 text-sm leading-relaxed text-[#b7c5dc]">
-            {plan.process_sequence.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
+          <ol className="mt-4 space-y-2 text-sm text-[#b7c5dc]">
+            {plan.process_sequence.map((step) => <li key={step}>{step}</li>)}
           </ol>
         </section>
 
         <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Robotic Workcell Instructions</h3>
-          <ol className="mt-4 space-y-2.5 text-sm leading-relaxed text-[#b7c5dc]">
+          <ol className="mt-4 space-y-2 text-sm text-[#b7c5dc]">
             {plan.robotic_instructions.map((inst, idx) => (
               <li key={inst} className="flex gap-3">
-                <span
-                  className="text-xs text-[#C8A96B] tabular-nums pt-0.5 shrink-0"
-                  style={{ fontFamily: 'var(--font-mono)' }}
-                >
+                <span className="text-xs text-[#C8A96B] tabular-nums pt-0.5 shrink-0" style={{ fontFamily: 'var(--font-mono)' }}>
                   {String(idx + 1).padStart(2, '0')}
                 </span>
                 <span>{inst}</span>
@@ -128,49 +213,68 @@ export default function ManufacturingView({ result, onExport }: ManufacturingVie
         </section>
       </div>
 
-      {/* Slicer Hints & G-code Preview */}
+      {/* G-Code Preview + Safety */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-5">
-          <h3 className="text-base font-semibold text-[#f1f4fa]">Slicer & Toolpath Parameters</h3>
-          <ul className="mt-4 space-y-2 text-sm text-[#b7c5dc]">
-            {plan.gcode_hints.map((hint) => (
-              <li key={hint}>• {hint}</li>
-            ))}
+          <h3 className="text-base font-semibold text-[#f1f4fa]">Safety & Quality Gates</h3>
+          <ul className="mt-3 space-y-1.5 text-sm text-[#b7c5dc]">
+            {plan.safety_notes.map((s) => <li key={s}>• {s}</li>)}
           </ul>
-          <div className="mt-6 border-t border-[#1c2840] pt-5">
-            <h4 className="text-xs font-medium text-[#C8A96B]">Safety Checklist</h4>
-            <ul className="mt-2 space-y-1.5 text-sm text-[#a8b6cc]">
-              {plan.safety_notes.map((s) => (
-                <li key={s}>• {s}</li>
-              ))}
-            </ul>
-          </div>
-          <div className="mt-5 border-t border-[#1c2840] pt-5">
-            <h4 className="text-xs font-medium text-[#8bb8ee]">Quality Verification</h4>
-            <ul className="mt-2 space-y-1.5 text-sm text-[#a8b6cc]">
-              {plan.quality_checks.map((q) => (
-                <li key={q}>• {q}</li>
-              ))}
-            </ul>
-          </div>
+          <ul className="mt-4 space-y-1.5 border-t border-[#1c2840] pt-4 text-sm text-[#98a8c2]">
+            {plan.quality_checks.map((q) => <li key={q}>• {q}</li>)}
+          </ul>
         </div>
-
         <div className="rounded-xl border border-[#1f2c48] bg-[#070b14] p-6 lg:col-span-7">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-semibold text-[#f1f4fa]">G-Code Toolpath Preview</h3>
-            <span
-              className="text-xs text-[#8394b0]"
-              style={{ fontFamily: 'var(--font-mono)' }}
-            >
+            <h3 className="text-base font-semibold text-[#f1f4fa]">Starter G-Code Preview</h3>
+            <span className="text-xs text-[#8394b0]" style={{ fontFamily: 'var(--font-mono)' }}>
               {designId}_toolpath.gcode
             </span>
           </div>
           <pre
-            className="mt-4 max-h-[420px] overflow-auto rounded-lg bg-[#05080f] p-4 text-xs leading-6 text-[#b7c5dc]"
+            className="mt-3 max-h-[300px] overflow-auto rounded-lg bg-[#05080f] p-4 text-xs leading-6 text-[#b7c5dc]"
             style={{ fontFamily: 'var(--font-mono)' }}
           >
             {plan.gcode_preview ?? '; No toolpath preview generated.'}
           </pre>
+        </div>
+      </section>
+
+      {/* External Solver / CAD / Slicer Adapters & Multi-Agent Architecture */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+          <h3 className="text-base font-semibold text-[#f1f4fa]">External Tool Adapters</h3>
+          <p className="mt-1 text-xs text-[#8fa0bc]">
+            Modular boundaries prepared for native CAD kernels, FEM solvers, and CLI slicers.
+          </p>
+          <ul className="mt-4 space-y-3 text-sm">
+            {EXTERNAL_INTEGRATIONS.map((adapter) => (
+              <li key={adapter.id} className="border-t border-[#172136] pt-3 first:border-t-0 first:pt-0">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-medium text-[#f1f4fa]">{adapter.name}</span>
+                  <span className="text-xs text-[#8394b0]">
+                    {adapter.status === 'available' ? 'Installed' : 'Not installed in runtime'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#8fa0bc]">{adapter.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+          <h3 className="text-base font-semibold text-[#f1f4fa]">Multi-Agent Pipeline Architecture</h3>
+          <ul className="mt-4 divide-y divide-[#172136] text-xs">
+            {MULTI_AGENT_PIPELINE.map((agent) => (
+              <li key={agent.id} className="flex items-baseline justify-between gap-4 py-2">
+                <div>
+                  <span className="font-medium text-[#dce2ee]">{agent.name}</span>
+                  <p className="text-[#7f8fa8]">{agent.responsibility}</p>
+                </div>
+                <span className="text-[11px] text-[#C8A96B] whitespace-nowrap shrink-0">{agent.mode}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
     </div>
