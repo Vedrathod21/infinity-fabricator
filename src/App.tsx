@@ -1,58 +1,61 @@
-import { useEffect, useState } from 'react';
-import {
-  Download,
-  Layers,
-  ShieldCheck,
-  Sparkles,
-  Trash2,
-  Wrench,
-  Clock,
-  DollarSign,
-  Gauge,
-  Flame,
-  Cpu,
-  FileJson,
-  FileText,
-  ClipboardList,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { FabricationResult } from './lib/models.ts';
+import CadViewport from './components/CadViewport.tsx';
+import SimulationView from './components/SimulationView.tsx';
+import ManufacturingView from './components/ManufacturingView.tsx';
+import LibraryView from './components/LibraryView.tsx';
 
-type DetailTab = 'overview' | 'components' | 'simulation' | 'manufacturing' | 'exports';
+type NavSection = 'studio' | 'simulation' | 'manufacturing' | 'library';
+type EngineMode = 'gemini-ai' | 'parametric-core';
+
+const STORAGE_KEY = 'infinity_fabricator_custom_designs_v2';
 
 function formatDims(dims: Record<string, number>): string {
   return Object.entries(dims)
-    .map(([k, v]) => `${k}: ${Number(v).toFixed(1)}`)
+    .map(([k, v]) => `${Number(v).toFixed(0)}${k === 'diameter' ? 'Ø' : ''}`)
     .join(' × ');
 }
 
-function complexityColor(complexity: string): string {
-  switch (complexity) {
-    case 'advanced':
-      return 'text-[#c9b3ff] border-[#6550A0]/60 bg-[#6550A0]/20';
-    case 'complex':
-      return 'text-[#e3c68b] border-[#C8A96B]/50 bg-[#C8A96B]/15';
-    case 'moderate':
-      return 'text-[#8bb8ee] border-[#315D91]/60 bg-[#315D91]/20';
-    default:
-      return 'text-[#b5c2d9] border-[#4b5b78]/50 bg-[#182238]/60';
+function loadSavedDesigns(): FabricationResult[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomDesigns(items: FabricationResult[]) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, 30)));
+  } catch {
+    // ignore storage quota errors
   }
 }
 
 export default function App() {
+  const [activeNav, setActiveNav] = useState<NavSection>('studio');
   const [idea, setIdea] = useState('');
   const [designName, setDesignName] = useState('');
+  const [engineMode, setEngineMode] = useState<EngineMode>('parametric-core');
+  const [aiConfigured, setAiConfigured] = useState(false);
+
   const [history, setHistory] = useState<FabricationResult[]>([]);
   const [demos, setDemos] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [selectedComponentIndex, setSelectedComponentIndex] = useState<number | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState('0.1.0');
+
+  const ideaInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    async function loadInitial() {
+    async function init() {
       try {
         const [verRes, histRes, demoRes] = await Promise.all([
           fetch('/api/version'),
@@ -60,47 +63,69 @@ export default function App() {
           fetch('/api/demos'),
         ]);
         if (!verRes.ok || !histRes.ok || !demoRes.ok) {
-          throw new Error('Failed to load initial fabrication data');
+          throw new Error('Unable to load initial fabrication data.');
         }
-        const verData = (await verRes.json()) as { version: string };
+        const verData = (await verRes.json()) as { aiConfigured?: boolean };
         const histData = (await histRes.json()) as { history: FabricationResult[] };
         const demoData = (await demoRes.json()) as { demos: string[] };
 
         if (cancelled) return;
-        setVersion(verData.version);
-        setHistory(histData.history);
+        const hasAi = Boolean(verData.aiConfigured);
+        setAiConfigured(hasAi);
+        if (hasAi) {
+          setEngineMode('gemini-ai');
+        }
+
+        const savedLocal = loadSavedDesigns();
+        const serverIds = new Set(histData.history.map((h) => h.design.design_id));
+        const merged = [
+          ...savedLocal.filter((item) => !serverIds.has(item.design.design_id)),
+          ...histData.history,
+        ];
+
+        setHistory(merged);
         setDemos(demoData.demos);
-        if (histData.history.length > 0) {
-          setSelectedId(histData.history[0].design.design_id);
+        if (merged.length > 0) {
+          setSelectedId(merged[0].design.design_id);
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to reach fabrication server');
+          setError(err instanceof Error ? err.message : 'Unable to reach fabrication server.');
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
-    loadInitial();
+    void init();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const selected = history.find((item) => item.design.design_id === selectedId) ?? history[0] ?? null;
+  const selected =
+    history.find((item) => item.design.design_id === selectedId) ?? history[0] ?? null;
 
-  async function handleFabricate(e: React.FormEvent) {
+  function focusNewDesign() {
+    setActiveNav('studio');
+    window.setTimeout(() => {
+      ideaInputRef.current?.focus();
+      ideaInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+  }
+
+  async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = idea.trim();
     if (!trimmed) {
-      setError('Enter a natural-language idea before fabricating.');
+      setError('Describe the physical object you want to engineer.');
       return;
     }
 
     setError(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/fabricate', {
+      const endpoint = engineMode === 'gemini-ai' ? '/api/fabricate/ai' : '/api/fabricate';
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -110,15 +135,21 @@ export default function App() {
       });
       const data = (await res.json()) as FabricationResult & { error?: string };
       if (!res.ok) {
-        throw new Error(data.error || 'Fabrication failed');
+        throw new Error(data.error || 'Design generation failed.');
       }
-      setHistory((prev) => [data, ...prev]);
+
+      setHistory((prev) => {
+        const next = [data, ...prev];
+        saveCustomDesigns([data, ...loadSavedDesigns()]);
+        return next;
+      });
       setSelectedId(data.design.design_id);
-      setActiveTab('overview');
+      setSelectedComponentIndex(null);
+      setActiveNav('studio');
       setIdea('');
       setDesignName('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Fabrication request failed');
+      setError(err instanceof Error ? err.message : 'Design generation failed.');
     } finally {
       setSubmitting(false);
     }
@@ -126,686 +157,436 @@ export default function App() {
 
   async function handleDelete(id: string) {
     try {
-      const res = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) return;
-      setHistory((prev) => {
-        const next = prev.filter((item) => item.design.design_id !== id);
-        if (selectedId === id) {
-          setSelectedId(next[0]?.design.design_id ?? null);
-        }
-        return next;
-      });
+      await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch {
-      // ignore network error silently
+      // Remove locally even if already missing on server
     }
+    setHistory((prev) => {
+      const next = prev.filter((item) => item.design.design_id !== id);
+      saveCustomDesigns(loadSavedDesigns().filter((item) => item.design.design_id !== id));
+      if (selectedId === id) {
+        setSelectedId(next[0]?.design.design_id ?? null);
+        setSelectedComponentIndex(null);
+      }
+      return next;
+    });
   }
 
-  function handleExport(id: string, format: 'json' | 'md' | 'txt') {
-    const url = `/api/results/${encodeURIComponent(id)}/export/${format}`;
+  function handleExport(id: string, format: 'json' | 'md' | 'txt' | 'gcode') {
     const link = document.createElement('a');
-    link.href = url;
+    link.href = `/api/results/${encodeURIComponent(id)}/export/${format}`;
     link.download = '';
     document.body.appendChild(link);
     link.click();
     link.remove();
   }
 
-  const tabs: Array<{ id: DetailTab; label: string }> = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'components', label: 'Components' },
+  const navItems: Array<{ id: NavSection; label: string }> = [
+    { id: 'studio', label: 'CAD Studio' },
     { id: 'simulation', label: 'Simulation' },
-    { id: 'manufacturing', label: 'Manufacturing Plan' },
-    { id: 'exports', label: 'Artifacts' },
+    { id: 'manufacturing', label: 'Manufacturing' },
+    { id: 'library', label: 'Library' },
   ];
+
+  const primaryMaterial = selected?.design.components[0]?.material ?? 'PLA';
 
   return (
     <div className="min-h-screen bg-[#06080f] text-[#dce2ee]">
-      {/* Subtle top bar */}
-      <header className="border-b border-[#1c2740] bg-[#0a0f1c]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div>
-            <div className="flex items-baseline gap-3">
-              <h1
-                className="text-2xl font-semibold tracking-wider text-[#C8A96B]"
-                style={{ fontFamily: 'var(--font-display)' }}
+      {/* Strict 3-Zone Top Bar Contract */}
+      <header className="border-b border-[#192338] bg-[#06080f]">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-6 py-4">
+          <a
+            href="#studio"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveNav('studio');
+            }}
+            className="text-2xl font-semibold tracking-wide text-[#C8A96B] whitespace-nowrap shrink-0"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            Infinity Fabricator
+          </a>
+
+          <nav className="hidden items-center gap-7 md:flex">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveNav(item.id)}
+                className={`border-b py-1 text-sm font-medium transition whitespace-nowrap shrink-0 ${
+                  activeNav === item.id
+                    ? 'border-[#C8A96B] text-[#f1f4fa]'
+                    : 'border-transparent text-[#8fa0bc] hover:text-[#dce2ee]'
+                }`}
               >
-                INFINITY FABRICATOR
-              </h1>
-              <span
-                className="text-xs tracking-widest text-[#7f8fa8]"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              >
-                v{version}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs tracking-wide text-[#9aa8c0]">
-              Cloud Dynasty · Beyond Boundaries. Beyond Time.
-            </p>
-          </div>
-          <p className="max-w-md text-right text-[11px] leading-relaxed text-[#7c8ca6]">
-            Prototype generative design system. Professional engineering validation required before
-            physical production.
-          </p>
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <button
+            type="button"
+            onClick={focusNewDesign}
+            className="rounded-lg bg-[#C8A96B] px-4 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
+          >
+            New Design
+          </button>
         </div>
+
+        {/* Mobile nav fallback */}
+        <nav className="flex items-center gap-5 overflow-x-auto border-t border-[#141d30] px-6 py-2 md:hidden">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveNav(item.id)}
+              className={`text-xs font-medium whitespace-nowrap shrink-0 ${
+                activeNav === item.id ? 'text-[#C8A96B]' : 'text-[#8fa0bc]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-6">
-        {/* Idea Input Panel */}
-        <section className="mb-6 rounded-xl border border-[#1f2c48] bg-[#0b1120] p-5">
-          <form onSubmit={handleFabricate} className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-              <div className="lg:col-span-3">
-                <label
-                  htmlFor="idea-input"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[#C8A96B]"
-                >
-                  Natural-Language Idea
-                </label>
-                <input
-                  id="idea-input"
-                  type="text"
-                  value={idea}
-                  onChange={(e) => setIdea(e.target.value)}
-                  placeholder="e.g., A PLA phone stand 120mm tall with adjustable angle"
-                  className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-3.5 py-2.5 text-sm text-[#e6ecf7] placeholder-[#5e6e8a] focus:border-[#C8A96B] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="name-input"
-                  className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[#8fa0bc]"
-                >
-                  Design Title (optional)
-                </label>
-                <input
-                  id="name-input"
-                  type="text"
-                  value={designName}
-                  onChange={(e) => setDesignName(e.target.value)}
-                  placeholder="Auto-generated if empty"
-                  className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-3.5 py-2.5 text-sm text-[#e6ecf7] placeholder-[#5e6e8a] focus:border-[#315D91] focus:outline-none"
-                />
-              </div>
-            </div>
+      <main className="mx-auto max-w-[1440px] px-6 py-8">
+        {activeNav === 'studio' && (
+          <div className="space-y-8">
+            {/* Compact Hero + Idea Composer */}
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div className="max-w-2xl">
+                  <h1
+                    className="text-4xl font-semibold leading-tight tracking-tight text-[#f1f4fa] sm:text-5xl"
+                    style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
+                  >
+                    AI That Builds the Physical World
+                  </h1>
+                  <p className="mt-2 text-sm leading-relaxed text-[#98a8c2]">
+                    Cloud Dynasty · Convert natural-language ideas into engineering specifications, interactive 3D CAD models, simulations, and robotic manufacturing plans.
+                  </p>
+                </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] uppercase tracking-wider text-[#6e7f9b]">
-                  Samples:
-                </span>
-                {demos.map((demo, idx) => (
+                {/* Engine Mode Segmented Control */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-[#1f2c48] bg-[#0b1120] p-1 shrink-0">
                   <button
-                    key={demo}
                     type="button"
                     onClick={() => {
-                      setIdea(demo);
+                      setEngineMode('parametric-core');
                       setError(null);
                     }}
-                    className="rounded-md border border-[#233252] bg-[#10182b] px-2.5 py-1 text-xs text-[#b7c5dc] transition hover:border-[#315D91] hover:text-white"
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
+                      engineMode === 'parametric-core'
+                        ? 'bg-[#1a2640] text-[#f1f4fa]'
+                        : 'text-[#8394b0] hover:text-[#dce2ee]'
+                    }`}
                   >
-                    Demo {idx + 1}
+                    Parametric Core
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEngineMode('gemini-ai');
+                      setError(null);
+                    }}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
+                      engineMode === 'gemini-ai'
+                        ? 'bg-[#C8A96B] text-[#080c15]'
+                        : 'text-[#8394b0] hover:text-[#dce2ee]'
+                    }`}
+                  >
+                    {aiConfigured ? 'Gemini AI' : 'Gemini AI (Key Req.)'}
+                  </button>
+                </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#C8A96B]/70 bg-[#C8A96B] px-5 py-2 text-sm font-semibold text-[#080c15] transition hover:bg-[#d8bc82] disabled:opacity-60"
+              <form
+                onSubmit={handleGenerate}
+                className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-5"
               >
-                <Sparkles className="h-4 w-4" />
-                {submitting ? 'Fabricating…' : 'Fabricate'}
-              </button>
-            </div>
-
-            {error && (
-              <p className="rounded-md border border-red-500/40 bg-red-950/30 px-3 py-2 text-xs text-red-300">
-                {error}
-              </p>
-            )}
-          </form>
-        </section>
-
-        {/* Main Workspace: History Sidebar + Result Detail */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* History List */}
-          <aside className="lg:col-span-4 xl:col-span-3">
-            <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-[#C8A96B]">
-                  Fabrication History
-                </h2>
-                <span
-                  className="text-xs text-[#7888a3]"
-                  style={{ fontFamily: 'var(--font-mono)' }}
-                >
-                  {history.length}
-                </span>
-              </div>
-
-              {loading ? (
-                <p className="py-6 text-center text-xs text-[#7888a3]">Loading designs…</p>
-              ) : history.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[#7888a3]">
-                  No fabrications yet. Enter an idea above to begin.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {history.map((item) => {
-                    const isActive = selected?.design.design_id === item.design.design_id;
-                    return (
-                      <li key={item.design.design_id}>
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => setSelectedId(item.design.design_id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setSelectedId(item.design.design_id);
-                            }
-                          }}
-                          className={`group cursor-pointer rounded-lg border p-3 transition ${
-                            isActive
-                              ? 'border-[#C8A96B]/70 bg-[#121b30]'
-                              : 'border-[#1d2942] bg-[#080d18] hover:border-[#315D91]'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="line-clamp-1 text-sm font-medium text-[#e4eaf5]">
-                              {item.design.title}
-                            </p>
-                            <button
-                              type="button"
-                              aria-label="Remove design"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleDelete(item.design.design_id);
-                              }}
-                              className="rounded p-1 text-[#5e6e8a] opacity-0 transition hover:bg-red-950/40 hover:text-red-300 group-hover:opacity-100"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#8394b0]">
-                            <span style={{ fontFamily: 'var(--font-mono)' }}>
-                              {item.design.design_id}
-                            </span>
-                            <span
-                              className={`rounded border px-1.5 py-0.5 uppercase tracking-wide ${complexityColor(
-                                item.design.complexity,
-                              )}`}
-                            >
-                              {item.design.complexity}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#98a8c2]">
-                            <span>{item.design.components.length} components</span>
-                            <span style={{ fontFamily: 'var(--font-mono)' }}>
-                              ${item.plan.estimated_total_cost_usd.toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </aside>
-
-          {/* Detail Panel */}
-          <section className="lg:col-span-8 xl:col-span-9">
-            {!selected ? (
-              <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-12 text-center text-sm text-[#7f8fa8]">
-                Select a fabrication package or submit a new idea above.
-              </div>
-            ) : (
-              <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120]">
-                {/* Header */}
-                <div className="border-b border-[#1f2c48] p-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="rounded border border-[#315D91]/60 bg-[#315D91]/20 px-2 py-0.5 text-[11px] text-[#8bb8ee]"
-                          style={{ fontFamily: 'var(--font-mono)' }}
-                        >
-                          ID: {selected.design.design_id}
-                        </span>
-                        <span
-                          className={`rounded border px-2 py-0.5 text-[11px] uppercase tracking-wide ${complexityColor(
-                            selected.design.complexity,
-                          )}`}
-                        >
-                          {selected.design.complexity}
-                        </span>
-                        <span className="rounded border border-[#6550A0]/60 bg-[#6550A0]/20 px-2 py-0.5 text-[11px] text-[#c9b3ff]">
-                          {selected.status}
-                        </span>
-                      </div>
-                      <h2
-                        className="mt-2 text-2xl font-semibold text-[#f1f4fa]"
-                        style={{ fontFamily: 'var(--font-display)' }}
-                      >
-                        {selected.design.title}
-                      </h2>
-                      <p className="mt-1 text-sm text-[#98a8c2]">{selected.idea}</p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleExport(selected.design.design_id, 'json')}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3b5e] bg-[#10182b] px-3 py-1.5 text-xs text-[#dce2ee] transition hover:border-[#C8A96B]"
-                      >
-                        <FileJson className="h-3.5 w-3.5 text-[#C8A96B]" />
-                        JSON
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleExport(selected.design.design_id, 'md')}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3b5e] bg-[#10182b] px-3 py-1.5 text-xs text-[#dce2ee] transition hover:border-[#C8A96B]"
-                      >
-                        <FileText className="h-3.5 w-3.5 text-[#8bb8ee]" />
-                        Markdown
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleExport(selected.design.design_id, 'txt')}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3b5e] bg-[#10182b] px-3 py-1.5 text-xs text-[#dce2ee] transition hover:border-[#C8A96B]"
-                      >
-                        <ClipboardList className="h-3.5 w-3.5 text-[#c9b3ff]" />
-                        Mfg TXT
-                      </button>
-                    </div>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  <div className="lg:col-span-7">
+                    <label htmlFor="idea-input" className="sr-only">
+                      Describe what to build
+                    </label>
+                    <input
+                      ref={ideaInputRef}
+                      id="idea-input"
+                      type="text"
+                      value={idea}
+                      onChange={(e) => setIdea(e.target.value)}
+                      placeholder="Describe an object, dimensions, and material (e.g., Aluminum sensor bracket 80mm x 40mm)"
+                      className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-4 py-2.5 text-sm text-[#eef2f9] placeholder-[#657591] focus:border-[#C8A96B] focus:outline-none"
+                    />
                   </div>
-
-                  {/* Summary Metrics */}
-                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#7f8fa8]">
-                        <Layers className="h-3.5 w-3.5 text-[#8bb8ee]" />
-                        Components
-                      </div>
-                      <p
-                        className="mt-1 text-xl font-semibold text-white"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        {selected.design.components.length}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#7f8fa8]">
-                        <DollarSign className="h-3.5 w-3.5 text-[#C8A96B]" />
-                        Est. Total Cost
-                      </div>
-                      <p
-                        className="mt-1 text-xl font-semibold text-[#C8A96B]"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        ${selected.plan.estimated_total_cost_usd.toFixed(2)}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#7f8fa8]">
-                        <Clock className="h-3.5 w-3.5 text-[#8bb8ee]" />
-                        Est. Total Time
-                      </div>
-                      <p
-                        className="mt-1 text-xl font-semibold text-white"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        {selected.plan.estimated_total_time_hours.toFixed(1)} h
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#7f8fa8]">
-                        <Gauge className="h-3.5 w-3.5 text-[#c9b3ff]" />
-                        Integrity Score
-                      </div>
-                      <p
-                        className="mt-1 text-xl font-semibold text-[#c9b3ff]"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        {selected.simulation.structural_integrity_score.toFixed(2)}
-                      </p>
-                    </div>
+                  <div className="lg:col-span-3">
+                    <label htmlFor="title-input" className="sr-only">
+                      Optional title
+                    </label>
+                    <input
+                      id="title-input"
+                      type="text"
+                      value={designName}
+                      onChange={(e) => setDesignName(e.target.value)}
+                      placeholder="Optional design title"
+                      className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-4 py-2.5 text-sm text-[#eef2f9] placeholder-[#657591] focus:border-[#315D91] focus:outline-none"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full rounded-lg bg-[#C8A96B] px-5 py-2.5 text-sm font-semibold text-[#080c15] transition hover:bg-[#d8bc82] disabled:opacity-60 whitespace-nowrap shrink-0"
+                    >
+                      {submitting ? 'Generating...' : 'Generate Design'}
+                    </button>
                   </div>
                 </div>
 
-                {/* Tabs */}
-                <div className="flex flex-wrap gap-1 border-b border-[#1f2c48] bg-[#090e1a] px-4 pt-2">
-                  {tabs.map((tab) => (
+                {/* Sample prompts */}
+                <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-[#7888a3]">Examples:</span>
+                  {demos.map((demo, idx) => (
                     <button
-                      key={tab.id}
+                      key={demo}
                       type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`border-b-2 px-3.5 py-2.5 text-xs font-medium uppercase tracking-wider transition ${
-                        activeTab === tab.id
-                          ? 'border-[#C8A96B] text-[#C8A96B]'
-                          : 'border-transparent text-[#7f8fa8] hover:text-[#dce2ee]'
-                      }`}
+                      onClick={() => {
+                        setIdea(demo);
+                        setError(null);
+                      }}
+                      className="rounded-md border border-[#1f2c48] bg-[#080d18] px-2.5 py-1 text-[#b5c2d9] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
                     >
-                      {tab.label}
+                      {['Phone Stand', 'Sensor Bracket', 'Gearbox Housing', 'Resin Pendant', 'IoT Enclosure'][idx] ?? `Demo ${idx + 1}`}
                     </button>
                   ))}
                 </div>
 
-                {/* Tab Body */}
-                <div className="p-5">
-                  {activeTab === 'overview' && (
-                    <div className="space-y-5">
-                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                        <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A96B]">
-                            Overall Dimensions (mm)
-                          </h3>
-                          <p
-                            className="mt-2 text-sm text-[#e4eaf5]"
-                            style={{ fontFamily: 'var(--font-mono)' }}
-                          >
-                            {formatDims(selected.design.overall_dimensions_mm)}
-                          </p>
-                          <p className="mt-3 text-xs text-[#8394b0]">
-                            Estimated print/process time:{' '}
-                            <span className="text-[#dce2ee]">
-                              {selected.design.estimated_print_time_hours} h
-                            </span>{' '}
-                            · Material cost:{' '}
-                            <span className="text-[#dce2ee]">
-                              ${selected.design.estimated_total_cost_usd.toFixed(2)}
-                            </span>
-                          </p>
-                        </div>
+                {error && (
+                  <p className="mt-3 rounded-lg border border-red-500/35 bg-red-950/30 px-3.5 py-2 text-xs text-red-300">
+                    {error}
+                  </p>
+                )}
+              </form>
+            </section>
 
-                        <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8bb8ee]">
-                            Material Breakdown
-                          </h3>
-                          <ul className="mt-2 space-y-1.5 text-sm">
-                            {selected.plan.materials.map((m) => (
-                              <li key={m.material} className="flex items-center justify-between">
-                                <span className="text-[#dce2ee]">{m.material}</span>
-                                <span
-                                  className="text-xs text-[#9aa8c0]"
-                                  style={{ fontFamily: 'var(--font-mono)' }}
-                                >
-                                  {m.quantity_grams.toFixed(1)} g · ${m.estimated_cost_usd.toFixed(2)}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
+            {/* Primary 3D CAD Viewport */}
+            {loading ? (
+              <div className="flex h-[560px] items-center justify-center rounded-xl border border-[#1f2c48] bg-[#080d18] text-sm text-[#8fa0bc]">
+                Initializing CAD Studio...
+              </div>
+            ) : !selected ? (
+              <div className="flex h-[420px] items-center justify-center rounded-xl border border-[#1f2c48] bg-[#080d18] text-sm text-[#8fa0bc]">
+                Enter an idea above to generate your first 3D fabrication package.
+              </div>
+            ) : (
+              <>
+                <CadViewport
+                  result={selected}
+                  selectedComponentIndex={selectedComponentIndex}
+                  onSelectComponent={setSelectedComponentIndex}
+                />
 
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A96B]">
-                          Design Notes
-                        </h3>
-                        <ul className="mt-2 space-y-1.5 text-sm text-[#b7c5dc]">
-                          {selected.design.design_notes.map((note) => (
-                            <li key={note} className="flex gap-2">
-                              <span className="text-[#C8A96B]">•</span>
-                              <span>{note}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                {/* Unboxed Key Specifications Strip */}
+                <div className="grid grid-cols-2 gap-6 border-y border-[#1b273e] py-5 sm:grid-cols-3 lg:grid-cols-6">
+                  <div>
+                    <p className="text-xs text-[#8394b0]">Primary Material</p>
+                    <p className="mt-1 text-base font-medium text-[#f1f4fa]">{primaryMaterial}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#8394b0]">Complexity</p>
+                    <p className="mt-1 text-base font-medium capitalize text-[#f1f4fa]">
+                      {selected.design.complexity}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#8394b0]">Components</p>
+                    <p
+                      className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {selected.design.components.length}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#8394b0]">Est. Total Cost</p>
+                    <p
+                      className="mt-1 text-base font-medium text-[#C8A96B] tabular-nums"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      ${selected.plan.estimated_total_cost_usd.toFixed(2)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#8394b0]">Est. Build Time</p>
+                    <p
+                      className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {selected.plan.estimated_total_time_hours.toFixed(1)} h
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#8394b0]">Integrity Score</p>
+                    <p
+                      className="mt-1 text-base font-medium text-[#f1f4fa] tabular-nums"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {selected.simulation.structural_integrity_score.toFixed(2)} / 1.00
+                    </p>
+                  </div>
+                </div>
+
+                {/* Interactive Component Breakdown + Quick Switcher */}
+                <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+                  <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-8">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h2 className="text-base font-semibold text-[#f1f4fa]">
+                        Assembly Components
+                      </h2>
+                      <p className="text-xs text-[#8394b0]">
+                        Select a row to highlight the part in the 3D viewport
+                      </p>
                     </div>
-                  )}
-
-                  {activeTab === 'components' && (
-                    <div className="overflow-x-auto">
+                    <div className="mt-4 overflow-x-auto">
                       <table className="w-full text-left text-sm">
-                        <thead className="border-b border-[#1f2c48] text-xs uppercase tracking-wider text-[#8394b0]">
+                        <thead className="border-b border-[#1c2840] text-xs text-[#8394b0]">
                           <tr>
-                            <th className="py-2.5 pr-4">Order</th>
-                            <th className="py-2.5 pr-4">Component</th>
-                            <th className="py-2.5 pr-4">Material</th>
-                            <th className="py-2.5 pr-4">Process</th>
-                            <th className="py-2.5 pr-4">Dimensions (mm)</th>
-                            <th className="py-2.5">Qty</th>
+                            <th className="py-2.5 pr-4 font-medium">Order</th>
+                            <th className="py-2.5 pr-4 font-medium">Component</th>
+                            <th className="py-2.5 pr-4 font-medium">Material</th>
+                            <th className="py-2.5 pr-4 font-medium">Process</th>
+                            <th className="py-2.5 pr-4 font-medium text-right">Size (mm)</th>
+                            <th className="py-2.5 font-medium text-right">Qty</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#1a243a]">
-                          {selected.design.components.map((comp) => (
-                            <tr key={`${comp.name}-${comp.assembly_order}`}>
-                              <td
-                                className="py-3 pr-4 text-xs text-[#8bb8ee]"
-                                style={{ fontFamily: 'var(--font-mono)' }}
+                        <tbody className="divide-y divide-[#162034]">
+                          {selected.design.components.map((comp, idx) => {
+                            const isSel = selectedComponentIndex === idx;
+                            return (
+                              <tr
+                                key={`${comp.name}-${idx}`}
+                                onClick={() => setSelectedComponentIndex(isSel ? null : idx)}
+                                className={`cursor-pointer transition ${
+                                  isSel ? 'bg-[#17223a]' : 'hover:bg-[#10182b]'
+                                }`}
                               >
-                                {comp.assembly_order}
-                              </td>
-                              <td className="py-3 pr-4">
-                                <p className="font-medium text-white">{comp.name}</p>
-                                <p className="mt-0.5 text-xs text-[#8394b0]">{comp.description}</p>
-                              </td>
-                              <td className="py-3 pr-4 text-[#C8A96B]">{comp.material}</td>
-                              <td className="py-3 pr-4 text-[#b7c5dc]">{comp.process}</td>
-                              <td
-                                className="py-3 pr-4 text-xs text-[#9aa8c0]"
-                                style={{ fontFamily: 'var(--font-mono)' }}
-                              >
-                                {formatDims(comp.dimensions_mm)}
-                              </td>
-                              <td
-                                className="py-3 text-[#e4eaf5]"
-                                style={{ fontFamily: 'var(--font-mono)' }}
-                              >
-                                {comp.quantity}
-                              </td>
-                            </tr>
-                          ))}
+                                <td
+                                  className="py-3 pr-4 text-xs text-[#C8A96B] tabular-nums"
+                                  style={{ fontFamily: 'var(--font-mono)' }}
+                                >
+                                  {comp.assembly_order}
+                                </td>
+                                <td className="py-3 pr-4">
+                                  <p className="font-medium text-[#f1f4fa]">{comp.name}</p>
+                                  <p className="mt-0.5 text-xs text-[#8394b0]">{comp.description}</p>
+                                </td>
+                                <td className="py-3 pr-4 text-[#dce2ee]">{comp.material}</td>
+                                <td className="py-3 pr-4 text-[#a8b6cc]">{comp.process}</td>
+                                <td
+                                  className="py-3 pr-4 text-right text-xs text-[#b7c5dc] tabular-nums"
+                                  style={{ fontFamily: 'var(--font-mono)' }}
+                                >
+                                  {formatDims(comp.dimensions_mm)}
+                                </td>
+                                <td
+                                  className="py-3 text-right text-[#f1f4fa] tabular-nums"
+                                  style={{ fontFamily: 'var(--font-mono)' }}
+                                >
+                                  {comp.quantity}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
-                  )}
+                  </div>
 
-                  {activeTab === 'simulation' && (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                        <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                          <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#7f8fa8]">
-                            <Gauge className="h-4 w-4 text-[#c9b3ff]" />
-                            Structural Integrity
-                          </div>
-                          <p
-                            className="mt-2 text-2xl font-semibold text-white"
-                            style={{ fontFamily: 'var(--font-mono)' }}
-                          >
-                            {selected.simulation.structural_integrity_score.toFixed(2)} / 1.00
-                          </p>
-                        </div>
-                        <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                          <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#7f8fa8]">
-                            <Flame className="h-4 w-4 text-[#C8A96B]" />
-                            Thermal Risk
-                          </div>
-                          <p className="mt-2 text-2xl font-semibold capitalize text-[#C8A96B]">
-                            {selected.simulation.thermal_risk}
-                          </p>
-                        </div>
-                        <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                          <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#7f8fa8]">
-                            <Cpu className="h-4 w-4 text-[#8bb8ee]" />
-                            Confidence
-                          </div>
-                          <p
-                            className="mt-2 text-2xl font-semibold text-[#8bb8ee]"
-                            style={{ fontFamily: 'var(--font-mono)' }}
-                          >
-                            {(selected.simulation.simulation_confidence * 100).toFixed(0)}%
-                          </p>
-                        </div>
-                      </div>
-
-                      {selected.simulation.stress_hotspots.length > 0 && (
-                        <div className="rounded-lg border border-[#C8A96B]/40 bg-[#C8A96B]/10 p-4">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A96B]">
-                            Stress Hotspots
-                          </h3>
-                          <ul className="mt-2 space-y-1 text-sm text-[#f0dec0]">
-                            {selected.simulation.stress_hotspots.map((hotspot) => (
-                              <li key={hotspot}>• {hotspot}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8bb8ee]">
-                          Recommendations
-                        </h3>
-                        <ul className="mt-2 space-y-1.5 text-sm text-[#b7c5dc]">
-                          {selected.simulation.recommendations.map((rec) => (
-                            <li key={rec} className="flex gap-2">
-                              <span className="text-[#8bb8ee]">•</span>
-                              <span>{rec}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                  {/* Quick Recent Designs Switcher */}
+                  <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h2 className="text-base font-semibold text-[#f1f4fa]">Recent Designs</h2>
+                      <button
+                        type="button"
+                        onClick={() => setActiveNav('library')}
+                        className="text-xs text-[#C8A96B] hover:underline"
+                      >
+                        View all
+                      </button>
                     </div>
-                  )}
-
-                  {activeTab === 'manufacturing' && (
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4 md:col-span-2">
-                        <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C8A96B]">
-                          <Wrench className="h-3.5 w-3.5" />
-                          Process Sequence
-                        </h3>
-                        <ol className="mt-2 space-y-1.5 text-sm text-[#cbd6e8]">
-                          {selected.plan.process_sequence.map((step) => (
-                            <li key={step}>{step}</li>
-                          ))}
-                        </ol>
-                      </div>
-
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8bb8ee]">
-                          G-code / Slice Hints
-                        </h3>
-                        <ul className="mt-2 space-y-1.5 text-sm text-[#b7c5dc]">
-                          {selected.plan.gcode_hints.map((hint) => (
-                            <li key={hint}>• {hint}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#c9b3ff]">
-                          Robotic Assembly Guidance
-                        </h3>
-                        <ul className="mt-2 space-y-1.5 text-sm text-[#b7c5dc]">
-                          {selected.plan.robotic_instructions.map((inst) => (
-                            <li key={inst}>• {inst}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                        <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C8A96B]">
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          Safety Notes
-                        </h3>
-                        <ul className="mt-2 space-y-1.5 text-sm text-[#b7c5dc]">
-                          {selected.plan.safety_notes.map((note) => (
-                            <li key={note}>• {note}</li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      <div className="rounded-lg border border-[#1d2942] bg-[#080d18] p-4">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8bb8ee]">
-                          Quality Checks
-                        </h3>
-                        <ul className="mt-2 space-y-1.5 text-sm text-[#b7c5dc]">
-                          {selected.plan.quality_checks.map((qc) => (
-                            <li key={qc}>• {qc}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeTab === 'exports' && (
-                    <div className="space-y-4">
-                      <p className="text-sm text-[#98a8c2]">
-                        Download the exact fabrication package artifacts matching the original CLI
-                        exporters.
-                      </p>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <button
-                          type="button"
-                          onClick={() => handleExport(selected.design.design_id, 'json')}
-                          className="flex items-center justify-between rounded-lg border border-[#243454] bg-[#080d18] p-4 text-left transition hover:border-[#C8A96B]"
-                        >
-                          <div>
-                            <p className="text-sm font-medium text-white">JSON Result</p>
-                            <p
-                              className="mt-0.5 text-xs text-[#7f8fa8]"
-                              style={{ fontFamily: 'var(--font-mono)' }}
+                    <ul className="mt-4 divide-y divide-[#162034]">
+                      {history.slice(0, 5).map((item) => {
+                        const active = item.design.design_id === selected.design.design_id;
+                        return (
+                          <li key={item.design.design_id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedId(item.design.design_id);
+                                setSelectedComponentIndex(null);
+                              }}
+                              className="flex w-full items-center justify-between gap-3 py-3 text-left transition hover:text-white"
                             >
-                              {selected.design.design_id}_result.json
-                            </p>
-                          </div>
-                          <Download className="h-4 w-4 text-[#C8A96B]" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleExport(selected.design.design_id, 'md')}
-                          className="flex items-center justify-between rounded-lg border border-[#243454] bg-[#080d18] p-4 text-left transition hover:border-[#315D91]"
-                        >
-                          <div>
-                            <p className="text-sm font-medium text-white">Markdown Report</p>
-                            <p
-                              className="mt-0.5 text-xs text-[#7f8fa8]"
-                              style={{ fontFamily: 'var(--font-mono)' }}
-                            >
-                              {selected.design.design_id}_report.md
-                            </p>
-                          </div>
-                          <Download className="h-4 w-4 text-[#8bb8ee]" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleExport(selected.design.design_id, 'txt')}
-                          className="flex items-center justify-between rounded-lg border border-[#243454] bg-[#080d18] p-4 text-left transition hover:border-[#6550A0]"
-                        >
-                          <div>
-                            <p className="text-sm font-medium text-white">Manufacturing Summary</p>
-                            <p
-                              className="mt-0.5 text-xs text-[#7f8fa8]"
-                              style={{ fontFamily: 'var(--font-mono)' }}
-                            >
-                              {selected.design.design_id}_manufacturing.txt
-                            </p>
-                          </div>
-                          <Download className="h-4 w-4 text-[#c9b3ff]" />
-                        </button>
-                      </div>
-
-                      <div className="rounded-lg border border-[#1d2942] bg-[#05080f] p-4">
-                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#7f8fa8]">
-                          JSON Preview
-                        </h3>
-                        <pre
-                          className="max-h-80 overflow-auto text-xs leading-relaxed text-[#b7c5dc]"
-                          style={{ fontFamily: 'var(--font-mono)' }}
-                        >
-                          {JSON.stringify(selected, null, 2)}
-                        </pre>
-                      </div>
-                    </div>
-                  )}
+                              <div className="min-w-0">
+                                <p
+                                  className={`truncate text-sm font-medium ${
+                                    active ? 'text-[#C8A96B]' : 'text-[#dce2ee]'
+                                  }`}
+                                >
+                                  {item.design.title}
+                                </p>
+                                <p className="mt-0.5 text-xs text-[#7f8fa8]">
+                                  {item.design.components[0]?.material ?? 'PLA'} ·{' '}
+                                  {item.design.components.length} parts
+                                </p>
+                              </div>
+                              <span
+                                className="text-xs text-[#98a8c2] tabular-nums shrink-0"
+                                style={{ fontFamily: 'var(--font-mono)' }}
+                              >
+                                ${item.plan.estimated_total_cost_usd.toFixed(2)}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
                 </div>
-              </div>
+              </>
             )}
-          </section>
-        </div>
+          </div>
+        )}
+
+        {activeNav === 'simulation' && selected && <SimulationView result={selected} />}
+
+        {activeNav === 'manufacturing' && selected && (
+          <ManufacturingView result={selected} onExport={handleExport} />
+        )}
+
+        {activeNav === 'library' && (
+          <LibraryView
+            history={history}
+            activeId={selected?.design.design_id ?? null}
+            onOpenDesign={(id) => {
+              setSelectedId(id);
+              setSelectedComponentIndex(null);
+              setActiveNav('studio');
+            }}
+            onDelete={(id) => void handleDelete(id)}
+          />
+        )}
       </main>
+
+      <footer className="mt-16 border-t border-[#162034] py-8">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 text-xs text-[#7c8ca6]">
+          <p>Cloud Dynasty — Infinity Fabricator · Beyond Boundaries. Beyond Time.</p>
+          <p>
+            Prototype generative design system. Obtain professional engineering review before physical production.
+          </p>
+        </div>
+      </footer>
     </div>
   );
 }

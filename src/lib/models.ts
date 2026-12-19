@@ -1,4 +1,4 @@
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export const BRAND = 'Cloud Dynasty';
 export const TAGLINE = 'Beyond Boundaries. Beyond Time.';
 
@@ -42,6 +42,32 @@ export const ComplexityLevel = {
 export type ComplexityLevel =
   (typeof ComplexityLevel)[keyof typeof ComplexityLevel];
 
+export const CadShapeType = {
+  ENCLOSURE_SHELL: 'enclosure_shell',
+  LID_COVER: 'lid_cover',
+  BASE_PLATE: 'base_plate',
+  SPUR_GEAR: 'spur_gear',
+  L_BRACKET: 'l_bracket',
+  PCB_TRAY: 'pcb_tray',
+  STAND_CRADLE: 'stand_cradle',
+  PENDANT_MEDALLION: 'pendant_medallion',
+  CYLINDER_HUB: 'cylinder_hub',
+  FRAME_HOUSING: 'frame_housing',
+} as const;
+
+export type CadShapeType = (typeof CadShapeType)[keyof typeof CadShapeType];
+
+export interface ComponentCadGeometry {
+  shape: CadShapeType;
+  offset_mm: [number, number, number];
+  rotation_deg: [number, number, number];
+  explode_vector: [number, number, number];
+  wall_thickness_mm?: number;
+  bevel_mm?: number;
+  teeth_count?: number;
+  mount_holes?: number;
+}
+
 export interface MaterialRequirement {
   material: MaterialType;
   quantity_grams: number;
@@ -59,6 +85,7 @@ export interface ComponentSpec {
   quantity: number;
   printable: boolean;
   assembly_order: number;
+  cad?: ComponentCadGeometry;
 }
 
 export interface DesignSpec {
@@ -81,6 +108,10 @@ export interface SimulationResult {
   stress_hotspots: string[];
   recommendations: string[];
   simulation_confidence: number;
+  safety_factor?: number;
+  max_temp_c?: number;
+  estimated_load_n?: number;
+  load_path_summary?: string;
 }
 
 export interface ManufacturingPlan {
@@ -94,6 +125,7 @@ export interface ManufacturingPlan {
   estimated_total_cost_usd: number;
   safety_notes: string[];
   quality_checks: string[];
+  gcode_preview?: string;
 }
 
 export interface FabricationResult {
@@ -104,8 +136,23 @@ export interface FabricationResult {
   plan: ManufacturingPlan;
   status: string;
   brand: string;
+  engine_source?: 'gemini-ai' | 'parametric-core';
   generated_at: string;
 }
+
+export const MATERIAL_THERMAL_LIMIT_C: Record<MaterialType, number> = {
+  [MaterialType.PLA]: 60,
+  [MaterialType.ABS]: 98,
+  [MaterialType.PETG]: 80,
+  [MaterialType.NYLON]: 115,
+  [MaterialType.RESIN]: 70,
+  [MaterialType.ALUMINUM]: 350,
+  [MaterialType.STEEL]: 500,
+  [MaterialType.CARBON_FIBER]: 180,
+  [MaterialType.WOOD]: 140,
+  [MaterialType.TITANIUM]: 600,
+  [MaterialType.CUSTOM]: 90,
+};
 
 export function summarizeResult(result: FabricationResult): string {
   return [

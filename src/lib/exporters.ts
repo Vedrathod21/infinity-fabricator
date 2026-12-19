@@ -16,6 +16,7 @@ export function exportMarkdown(result: FabricationResult): string {
     `*Beyond Boundaries. Beyond Time.*`,
     '',
     `**Design ID:** \`${d.design_id}\`  `,
+    `**Engine:** ${result.engine_source === 'gemini-ai' ? 'Gemini AI' : 'Parametric Core'}  `,
     `**Generated:** ${result.generated_at}Z  `,
     `**Status:** ${result.status}`,
     '',
@@ -47,6 +48,9 @@ export function exportMarkdown(result: FabricationResult): string {
     lines.push(`- Dimensions (mm): ${JSON.stringify(c.dimensions_mm)}`);
     lines.push(`- Quantity: ${c.quantity}`);
     lines.push(`- Assembly order: ${c.assembly_order}`);
+    if (c.cad) {
+      lines.push(`- CAD geometry: ${c.cad.shape}`);
+    }
     lines.push('');
   }
 
@@ -56,8 +60,17 @@ export function exportMarkdown(result: FabricationResult): string {
     `- Structural integrity score: **${s.structural_integrity_score.toFixed(2)}**`,
     `- Thermal risk: ${s.thermal_risk}`,
     `- Simulation confidence: ${s.simulation_confidence.toFixed(2)}`,
-    '',
   );
+  if (s.safety_factor !== undefined) {
+    lines.push(`- Static safety factor estimate: ${s.safety_factor.toFixed(2)}×`);
+  }
+  if (s.max_temp_c !== undefined) {
+    lines.push(`- Continuous thermal limit: ~${s.max_temp_c}°C`);
+  }
+  if (s.load_path_summary) {
+    lines.push(`- Load path: ${s.load_path_summary}`);
+  }
+  lines.push('');
 
   if (s.stress_hotspots.length > 0) {
     lines.push('### Stress Hotspots');
@@ -163,4 +176,11 @@ export function exportManufacturingSummary(result: FabricationResult): string {
   );
 
   return lines.join('\n');
+}
+
+export function exportGcode(result: FabricationResult): string {
+  return (
+    result.plan.gcode_preview ??
+    `; Infinity Fabricator — ${result.design.title}\nG21\nG90\nG28\nM84\n`
+  );
 }
