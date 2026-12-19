@@ -1,0 +1,7 @@
+.aistudio/
+tests/
+docs/
+AUTHOR/
+*.log
+.env
+.env.local

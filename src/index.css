@@ -1,16 +1,167 @@
 @import "tailwindcss";
 
+:root {
+  /* Core */
+  --cd-black: #030509;
+  --cd-midnight: #080F1D;
+  --cd-surface: #101827;
+
+  /* Typography */
+  --cd-ivory: #F4F3EF;
+  --cd-muted: #929CAB;
+  --cd-silver: #D9E0E8;
+
+  /* Accents */
+  --cd-platinum: #AAB7C8;
+  --cd-gold: #C8A96B;
+  --cd-blue: #315D91;
+  --cd-violet: #6550A0;
+
+  /* Borders */
+  --cd-border: #252F3D;
+
+  /* Fonts */
+  --cd-heading: "Cormorant Garamond", Georgia, serif;
+  --cd-display: "Instrument Serif", Georgia, serif;
+  --cd-body: "Manrope", system-ui, sans-serif;
+  --cd-nav: "Space Grotesk", "Manrope", system-ui, sans-serif;
+  --cd-label: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Layout */
+  --cd-radius: 14px;
+  --cd-section-space: 120px;
+  --cd-container: 1440px;
+
+  /* Effects */
+  --cd-transition: 400ms ease;
+  --cd-shadow: 0 20px 60px #00000055;
+}
+
 @theme {
   --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-editorial: "Instrument Serif", Georgia, serif;
   --font-sans: "Manrope", system-ui, sans-serif;
+  --font-nav: "Space Grotesk", "Manrope", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 }
 
 @layer base {
-  html,
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--cd-black);
+    color: var(--cd-silver);
+  }
+
   body {
-    font-family: var(--font-sans);
-    background-color: #06080f;
-    color: #dce2ee;
+    font-family: var(--cd-body);
+    background-color: var(--cd-black);
+    color: var(--cd-silver);
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(49, 93, 145, 0.16), transparent 62%),
+      radial-gradient(ellipse 55% 40% at 88% 12%, rgba(101, 80, 160, 0.09), transparent 60%),
+      linear-gradient(180deg, var(--cd-black) 0%, var(--cd-midnight) 55%, var(--cd-black) 100%);
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background-color: rgba(200, 169, 107, 0.28);
+    color: var(--cd-ivory);
+  }
+}
+
+.cd-card {
+  background: linear-gradient(180deg, rgba(16, 24, 39, 0.86) 0%, rgba(8, 15, 29, 0.94) 100%);
+  border: 1px solid var(--cd-border);
+  border-radius: var(--cd-radius);
+  box-shadow: var(--cd-shadow);
+  transition: border-color 220ms cubic-bezier(0.16, 1, 0.3, 1), transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cd-card-interactive:hover {
+  border-color: rgba(170, 183, 200, 0.48);
+  transform: translateY(-2px);
+}
+
+.cd-btn-metallic {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(200, 169, 107, 0.58);
+  background: linear-gradient(135deg, rgba(200, 169, 107, 0.18) 0%, rgba(16, 24, 39, 0.92) 100%);
+  color: var(--cd-ivory);
+  transition: border-color 200ms ease, background-color 200ms ease, color 200ms ease, transform 200ms ease;
+}
+
+.cd-btn-metallic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(244, 243, 239, 0.16) 50%, transparent 75%);
+  transform: translateX(-120%);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.cd-btn-metallic:hover::after {
+  transform: translateX(120%);
+}
+
+.cd-btn-metallic:hover {
+  border-color: var(--cd-gold);
+  color: var(--cd-ivory);
+}
+
+.cd-nav-link {
+  position: relative;
+  font-family: var(--cd-nav);
+}
+
+.cd-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--cd-platinum), var(--cd-gold), transparent);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cd-nav-link:hover::after,
+.cd-nav-link[aria-current="page"]::after {
+  transform: scaleX(1);
+}
+
+@keyframes cdFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cd-reveal {
+  animation: cdFadeIn 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .cd-reveal {
+    animation: none;
+  }
+  .cd-card,
+  .cd-card-interactive:hover,
+  .cd-btn-metallic,
+  .cd-btn-metallic::after,
+  .cd-nav-link::after {
+    transition: none;
+    transform: none;
   }
 }

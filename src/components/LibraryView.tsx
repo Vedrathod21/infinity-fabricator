@@ -95,14 +95,30 @@ export default function LibraryView({
         : parsed?.design && parsed?.plan
           ? [parsed]
           : [];
-      const list = rawList.filter((item): item is FabricationResult => {
+      const list = rawList.slice(0, 40).filter((item): item is FabricationResult => {
         if (!item || typeof item !== 'object') return false;
         const rec = item as Partial<FabricationResult>;
-        return Boolean(
-          typeof rec.design?.design_id === 'string' &&
-            typeof rec.design?.title === 'string' &&
-            Array.isArray(rec.design?.components) &&
-            Array.isArray(rec.plan?.materials),
+        if (
+          typeof rec.design?.design_id !== 'string' ||
+          typeof rec.design?.title !== 'string' ||
+          !rec.design.overall_dimensions_mm ||
+          typeof rec.design.overall_dimensions_mm !== 'object' ||
+          !Array.isArray(rec.design?.components) ||
+          rec.design.components.length === 0 ||
+          rec.design.components.length > 40 ||
+          !rec.simulation ||
+          typeof rec.simulation !== 'object' ||
+          !Array.isArray(rec.plan?.materials)
+        ) {
+          return false;
+        }
+        return rec.design.components.every(
+          (c) =>
+            Boolean(c) &&
+            typeof c === 'object' &&
+            typeof c.name === 'string' &&
+            c.dimensions_mm !== null &&
+            typeof c.dimensions_mm === 'object',
         );
       });
       if (list.length === 0) {
@@ -118,15 +134,18 @@ export default function LibraryView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2c48] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#252F3D] pb-5">
         <div>
+          <p className="text-xs tracking-[0.2em] text-[#AAB7C8]" style={{ fontFamily: 'var(--cd-label)' }}>
+            06 · The Legacy
+          </p>
           <h2
-            className="text-3xl font-semibold text-[#f1f4fa]"
-            style={{ fontFamily: 'var(--font-display)' }}
+            className="mt-1 text-3xl font-semibold text-[#F4F3EF]"
+            style={{ fontFamily: 'var(--cd-heading)' }}
           >
             Project Library & Backups
           </h2>
-          <p className="mt-1 text-sm text-[#98a8c2]">
+          <p className="mt-1 text-sm text-[#929CAB]">
             {history.length} saved fabrication {history.length === 1 ? 'package' : 'packages'} · Auto-persisted in browser storage
           </p>
         </div>
@@ -134,10 +153,11 @@ export default function LibraryView({
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
+            aria-label="Search saved designs or materials"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search designs or materials..."
-            className="w-full rounded-lg border border-[#263657] bg-[#080d18] px-3.5 py-2 text-sm text-[#e6ecf7] placeholder-[#677894] focus:border-[#C8A96B] focus:outline-none sm:w-64"
+            className="w-full rounded-[10px] border border-[#252F3D] bg-[#080F1D] px-3.5 py-2 text-sm text-[#F4F3EF] placeholder-[#929CAB]/75 focus:border-[#C8A96B] focus:outline-none sm:w-64"
           />
           <input
             ref={fileRef}
@@ -149,7 +169,7 @@ export default function LibraryView({
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#263657] bg-[#0f172a] px-3 py-2 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#252F3D] bg-[#080F1D] px-3 py-2 text-xs font-medium text-[#D9E0E8] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
           >
             <Upload className="h-3.5 w-3.5" />
             Import
@@ -157,7 +177,7 @@ export default function LibraryView({
           <button
             type="button"
             onClick={handleExportBundle}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8A96B]/60 bg-[#C8A96B]/15 px-3 py-2 text-xs font-medium text-[#e6cc96] hover:bg-[#C8A96B] hover:text-[#080c15] whitespace-nowrap shrink-0"
+            className="cd-btn-metallic inline-flex items-center gap-1.5 rounded-[10px] px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
             Backup JSON
@@ -289,6 +309,7 @@ export default function LibraryView({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={isCompared}
                       onClick={() => toggleCompare(item.design.design_id)}
                       aria-label={`Compare ${item.design.title}`}
                       title="Select for side-by-side comparison"

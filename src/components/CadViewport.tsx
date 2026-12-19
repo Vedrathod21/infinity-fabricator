@@ -146,8 +146,8 @@ export default function CadViewport({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060912);
-    scene.fog = new THREE.Fog(0x060912, 48, 120);
+    scene.background = new THREE.Color(0x030509);
+    scene.fog = new THREE.Fog(0x030509, 48, 120);
 
     const camera = new THREE.PerspectiveCamera(
       40,
@@ -212,7 +212,7 @@ export default function CadViewport({
 
     // Subtle matte outer studio floor extending into fog
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x070a13,
+      color: 0x04070e,
       roughness: 0.95,
       metalness: 0.0,
     });
@@ -659,27 +659,27 @@ export default function CadViewport({
     selectedComponentIndex !== null ? result.design.components[selectedComponentIndex] : null;
 
   return (
-    <div className="relative h-[560px] w-full overflow-hidden rounded-xl border border-[#1f2c48] bg-[#060912]">
+    <div className="relative h-[560px] w-full overflow-hidden rounded-[14px] border border-[#252F3D] bg-[#030509] shadow-[0_20px_60px_#00000055]">
       {/* Dedicated isolated WebGL mount */}
       <div ref={mountRef} className="h-full w-full" />
 
       {webglError && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#060912] p-6 text-center text-sm text-[#b7c5dc]">
+        <div className="absolute inset-0 flex items-center justify-center bg-[#030509] p-6 text-center text-sm text-[#D9E0E8]">
           {webglError}
         </div>
       )}
 
       {/* Minimal top-left title & dimension readout (solid translucent backing, no backdrop-blur) */}
-      <div className="pointer-events-none absolute left-4 top-4 max-w-[65%] rounded-lg bg-[#080d18]/85 px-3.5 py-2 border border-[#1e2c48]">
+      <div className="pointer-events-none absolute left-4 top-4 max-w-[65%] rounded-[10px] border border-[#252F3D] bg-[#080F1D]/90 px-3.5 py-2">
         <p
-          className="truncate text-lg font-semibold leading-tight text-[#f1f4fa]"
-          style={{ fontFamily: 'var(--font-display)' }}
+          className="truncate text-lg font-semibold leading-tight text-[#F4F3EF]"
+          style={{ fontFamily: 'var(--cd-heading)' }}
         >
           {result.design.title}
         </p>
         <p
-          className="mt-0.5 text-[11px] text-[#98a8c2] tabular-nums"
-          style={{ fontFamily: 'var(--font-mono)' }}
+          className="mt-0.5 text-[11px] text-[#AAB7C8] tabular-nums"
+          style={{ fontFamily: 'var(--cd-label)' }}
         >
           {selectedComp
             ? `${selectedComp.name} · ${selectedComp.material} · Order ${selectedComp.assembly_order}`
@@ -719,6 +719,7 @@ export default function CadViewport({
         <div className="flex justify-center">
           <button
             type="button"
+            aria-expanded={dockOpen}
             onClick={() => setDockOpen((prev) => !prev)}
             className="mb-1 inline-flex items-center gap-1 rounded-t-md border border-b-0 border-[#263657] bg-[#0a101d]/92 px-3 py-1 text-[11px] font-medium text-[#b7c5dc] transition hover:text-[#C8A96B] whitespace-nowrap shrink-0"
           >
@@ -784,6 +785,7 @@ export default function CadViewport({
                 <button
                   key={mode}
                   type="button"
+                  aria-pressed={renderMode === mode}
                   onClick={() => setRenderMode(mode)}
                   className={`rounded px-2.5 py-1 text-[11px] font-medium capitalize transition whitespace-nowrap shrink-0 ${
                     renderMode === mode
@@ -817,6 +819,7 @@ export default function CadViewport({
               ))}
               <button
                 type="button"
+                aria-pressed={measureMode}
                 title="2-point caliper measurement"
                 onClick={() => {
                   setMeasureMode((prev) => {
@@ -836,6 +839,7 @@ export default function CadViewport({
               </button>
               <button
                 type="button"
+                aria-label="Reset camera and view"
                 title="Reset view"
                 onClick={() => {
                   setExplode(0);

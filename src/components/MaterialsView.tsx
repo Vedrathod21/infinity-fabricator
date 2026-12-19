@@ -82,15 +82,18 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2c48] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#252F3D] pb-5">
         <div>
+          <p className="text-xs tracking-[0.2em] text-[#AAB7C8]" style={{ fontFamily: 'var(--cd-label)' }}>
+            02 · The Identity
+          </p>
           <h2
-            className="text-3xl font-semibold text-[#f1f4fa]"
-            style={{ fontFamily: 'var(--font-display)' }}
+            className="mt-1 text-3xl font-semibold text-[#F4F3EF]"
+            style={{ fontFamily: 'var(--cd-heading)' }}
           >
             Material Intelligence Explorer
           </h2>
-          <p className="mt-1 text-sm text-[#98a8c2]">
+          <p className="mt-1 text-sm text-[#929CAB]">
             {materials.length} reference & custom engineering materials with ASTM/ASM baseline properties.
           </p>
         </div>
@@ -98,7 +101,8 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
         <button
           type="button"
           onClick={() => setShowCustomForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#C8A96B] px-4 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
+          className="cd-btn-metallic inline-flex items-center gap-1.5 rounded-[12px] px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
+          style={{ fontFamily: 'var(--cd-nav)' }}
         >
           <Plus className="h-3.5 w-3.5" />
           Register Custom Material
@@ -112,6 +116,7 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
         >
           <input
             type="text"
+            aria-label="Custom material name"
             required
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
@@ -120,6 +125,7 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
           />
           <input
             type="number"
+            aria-label="Density in grams per cubic centimeter"
             step="0.01"
             value={newDensity}
             onChange={(e) => setNewDensity(e.target.value)}
@@ -128,6 +134,7 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
           />
           <input
             type="number"
+            aria-label="Yield strength in MPa"
             value={newYield}
             onChange={(e) => setNewYield(e.target.value)}
             placeholder="Yield MPa"
@@ -135,6 +142,7 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
           />
           <input
             type="number"
+            aria-label="Maximum operating temperature in Celsius"
             value={newTemp}
             onChange={(e) => setNewTemp(e.target.value)}
             placeholder="Max °C"
@@ -171,7 +179,7 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
       )}
 
       {/* Intelligent Recommender */}
-      <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+      <section className="cd-card p-6">
         <h3 className="text-base font-semibold text-[#f1f4fa]">Material Recommender</h3>
         <div className="mt-4 flex flex-wrap items-center gap-6 text-xs text-[#b7c5dc]">
           <label className="flex items-center gap-2.5">
@@ -249,7 +257,7 @@ export default function MaterialsView({ materials, onAddCustomMaterial }: Materi
 
       {/* Side-by-Side Comparison */}
       {compared.length > 0 && (
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <section className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">
             Side-by-Side Comparison ({compared.length}/3)
           </h3>

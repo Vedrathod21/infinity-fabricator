@@ -34,7 +34,15 @@ import { cToF, inToMm, mmToIn, mpaToKsi } from '../src/lib/units.ts';
 import { buildThreeMfArchive } from '../src/lib/threeMfExporter.ts';
 import { buildOpenApiSpec } from '../src/lib/openapi.ts';
 import { exportCadQueryScript, exportOpenScadScript } from '../src/lib/cadScriptExporter.ts';
+import { exportEngineeringBundleZip } from '../src/lib/bundleExporter.ts';
 import { runScenarioMatrix } from '../src/lib/scenarioEngine.ts';
+import { buildEngineeringKnowledgeGraph } from '../src/lib/knowledgeGraph.ts';
+import { runThreeLevelAudit } from '../src/lib/auditEngine.ts';
+import {
+  MASTER_DOMAIN_TEAMS,
+  getTotalUniqueRoleCount,
+  matchTeamForIdea,
+} from '../src/lib/domainTeams.ts';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -314,6 +322,63 @@ test('scenario stress matrix sweeps 5 load/temperature envelopes monotonically',
   assert.ok(report.scenarios[0].applied_load_n < report.scenarios[4].applied_load_n);
   assert.ok(report.scenarios[0].factor_of_safety >= report.scenarios[4].factor_of_safety);
   assert.ok(report.scenarios.every((s) => s.mitigation.length > 10));
+});
+
+test('engineering bundle ZIP packages all 17 deliverables with valid PKZIP structure', () => {
+  const part = engine.fabricate('Aluminum NEMA-17 bracket 80mm x 60mm x 25mm');
+  const zip = exportEngineeringBundleZip(part);
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  assert.equal(view.getUint32(0, true), 0x04034b50, 'Bundle local header missing');
+  assert.equal(view.getUint32(zip.byteLength - 22, true), 0x06054b50, 'Bundle EOCD missing');
+  assert.equal(view.getUint16(zip.byteLength - 12, true), 17, 'Expected 17 bundle entries');
+  const text = new TextDecoder('utf-8').decode(zip);
+  assert.ok(text.includes('README.txt'));
+  assert.ok(text.includes('11_parametric.scad'));
+  assert.ok(text.includes('12_cadquery.py'));
+  assert.ok(text.includes('13_pipeline_report.json'));
+  assert.ok(text.includes('14_scenario_matrix.json'));
+  assert.ok(text.includes('15_knowledge_graph.mmd'));
+  assert.ok(text.includes('16_audit_report.json'));
+});
+
+test('engineering knowledge graph builds valid Mermaid traceability diagram', () => {
+  const part = engine.fabricate('Weatherproof PETG enclosure 140mm x 95mm x 50mm with lid');
+  const kg = buildEngineeringKnowledgeGraph(part, 'fdm_desktop_250');
+  assert.ok(kg.nodes.length >= 6);
+  assert.ok(kg.edges.length >= 6);
+  assert.ok(kg.mermaid.startsWith('flowchart LR'));
+  assert.ok(kg.mermaid.includes('Human Engineering QA Gate'));
+});
+
+test('3-level audit engine flags unverified FEA and human sign-off honestly', () => {
+  const part = engine.fabricate('Aluminum sensor bracket 100mm x 50mm x 30mm');
+  const report = runThreeLevelAudit(part, 'cnc_3axis');
+  assert.equal(report.certified_for_production, false);
+  assert.equal(report.findings.length, 10);
+  assert.ok(report.summary.unverified >= 2);
+  assert.ok(report.prototype_readiness_pct >= 0 && report.prototype_readiness_pct <= 100);
+});
+
+test('all 6 deduplicated Master Design Teams map every role into 5 departments', () => {
+  assert.equal(MASTER_DOMAIN_TEAMS.length, 6);
+  assert.equal(getTotalUniqueRoleCount(), 125);
+  for (const team of MASTER_DOMAIN_TEAMS) {
+    assert.equal(team.departments.length, 5, `${team.id} must have 5 departments`);
+    const assigned = new Set(team.departments.flatMap((d) => d.roles));
+    for (const role of team.roles) {
+      assert.ok(assigned.has(role), `Role "${role}" missing from departments of ${team.id}`);
+    }
+    assert.ok(team.starterPrompt.length > 20);
+  }
+});
+
+test('matchTeamForIdea routes prompts accurately across all 6 domains', () => {
+  assert.equal(matchTeamForIdea('luxury living room smart lighting sconce').team.id, 'interior');
+  assert.equal(matchTeamForIdea('commercial cafe espresso counter and menu layout').team.id, 'cafe');
+  assert.equal(matchTeamForIdea('FPGA processor RTL logic circuit enclosure').team.id, 'logic');
+  assert.equal(matchTeamForIdea('electric vehicle EV supercar battery chassis').team.id, 'car');
+  assert.equal(matchTeamForIdea('superbike motorcycle handlebar brake mount').team.id, 'bike');
+  assert.equal(matchTeamForIdea('haute couture fashion runway pendant accessory').team.id, 'fashion');
 });
 
 console.log(`\nALL ${passed} AUTOMATED TESTS PASSED`);

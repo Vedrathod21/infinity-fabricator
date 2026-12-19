@@ -41,6 +41,12 @@ export function buildOpenApiSpec() {
           responses: { '200': { description: 'Array of CadTemplate objects' } },
         },
       },
+      '/teams': {
+        get: {
+          summary: 'List all 6 Master Design Teams structured across 5 core departments',
+          responses: { '200': { description: 'Domain teams registry and role counts' } },
+        },
+      },
       '/analyze-requirements': {
         post: {
           summary: 'Extract dimensions, materials, load, environment, and clarification questions',
@@ -185,6 +191,37 @@ export function buildOpenApiSpec() {
           responses: { '200': { description: 'ScenarioMatrixReport' }, '404': { description: 'Not found' } },
         },
       },
+      '/results/{id}/knowledge-graph': {
+        get: {
+          summary: 'Build typed engineering traceability knowledge graph (JSON or ?format=mermaid)',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'machine', in: 'query', schema: { type: 'string' } },
+            { name: 'format', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'EngineeringKnowledgeGraph or Mermaid text' }, '404': { description: 'Not found' } },
+        },
+      },
+      '/results/{id}/audit': {
+        get: {
+          summary: 'Run 3-level deterministic audit (Technical, Professional, Master) with explicit unverified external solver gates',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'machine', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'ThreeLevelAuditReport' }, '404': { description: 'Not found' } },
+        },
+      },
+      '/results/{id}/team': {
+        get: {
+          summary: 'Auto-match (or override via ?teamId=) the Master Design Team and 5 departments for a design',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'teamId', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'TeamMatchResult' }, '404': { description: 'Not found' } },
+        },
+      },
       '/results/{id}/optimize/{variant}': {
         post: {
           summary: 'Create a new optimized design revision (lightweight | cost_optimized | high_strength)',
@@ -197,7 +234,7 @@ export function buildOpenApiSpec() {
       },
       '/results/{id}/export/{format}': {
         get: {
-          summary: 'Export a fabrication deliverable (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode | scad | cadquery)',
+          summary: 'Export a fabrication deliverable (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode | scad | cadquery | zip)',
           parameters: [
             { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
             { name: 'format', in: 'path', required: true, schema: { type: 'string' } },
@@ -207,7 +244,7 @@ export function buildOpenApiSpec() {
       },
       '/export/{format}': {
         post: {
-          summary: 'Export a client-edited or imported FabricationResult directly (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode | scad | cadquery)',
+          summary: 'Export a client-edited or imported FabricationResult directly (json | md | txt | csv | xlsx | docx | dxf | svg | pdf | gcode | scad | cadquery | zip)',
           parameters: [{ name: 'format', in: 'path', required: true, schema: { type: 'string' } }],
           responses: { '200': { description: 'Downloadable deliverable file' }, '400': { description: 'Invalid payload or format' } },
         },

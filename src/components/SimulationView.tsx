@@ -57,21 +57,24 @@ export default function SimulationView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2c48] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#252F3D] pb-5">
         <div>
+          <p className="text-xs tracking-[0.2em] text-[#AAB7C8]" style={{ fontFamily: 'var(--cd-label)' }}>
+            05 · The Vision
+          </p>
           <h2
-            className="text-3xl font-semibold text-[#f1f4fa]"
-            style={{ fontFamily: 'var(--font-display)' }}
+            className="mt-1 text-3xl font-semibold text-[#F4F3EF]"
+            style={{ fontFamily: 'var(--cd-heading)' }}
           >
             Engineering Simulation & Optimization
           </h2>
-          <p className="mt-1 text-sm text-[#98a8c2]">
+          <p className="mt-1 text-sm text-[#929CAB]">
             {result.design.title} · Provenance: Analytical Approximation (Not Certified FEA)
           </p>
         </div>
 
         {/* Interactive Load / Temperature Inputs */}
-        <div className="flex flex-wrap items-center gap-5 rounded-lg border border-[#1f2c48] bg-[#0b1120] px-4 py-2.5 text-xs text-[#b7c5dc]">
+        <div className="flex flex-wrap items-center gap-5 rounded-[12px] border border-[#252F3D] bg-[#080F1D] px-4 py-2.5 text-xs text-[#D9E0E8]">
           <label className="flex items-center gap-2">
             Load
             <input
@@ -107,7 +110,7 @@ export default function SimulationView({
 
       {/* Top Analysis Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="flex flex-col items-center justify-center rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-4">
+        <div className="flex flex-col items-center justify-center cd-card p-6 lg:col-span-4">
           <svg viewBox="0 0 180 110" className="w-48">
             <path d="M 18 96 A 72 72 0 0 1 162 96" fill="none" stroke="#1b263d" strokeWidth="12" strokeLinecap="round" />
             <path
@@ -135,7 +138,7 @@ export default function SimulationView({
           </p>
         </div>
 
-        <div className="flex flex-col justify-between rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-8">
+        <div className="flex flex-col justify-between cd-card p-6 lg:col-span-8">
           <div>
             <p className="text-xs text-[#8bb8ee]">{analytical.formula_label}</p>
             <p className="mt-2 text-sm leading-relaxed text-[#a8b6cc]">
@@ -184,7 +187,7 @@ export default function SimulationView({
 
       {/* Assembly Mass Properties & Inertia + Pareto Trade-Off Explorer */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-5">
+        <section className="cd-card p-6 lg:col-span-5">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Mass Properties & Inertia</h3>
           <p className="mt-1 text-[11px] text-[#7f8fa8]">{massProps.provenance_note}</p>
           <dl className="mt-4 grid grid-cols-2 gap-4 text-xs tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
@@ -215,7 +218,7 @@ export default function SimulationView({
           </div>
         </section>
 
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-7">
+        <section className="cd-card p-6 lg:col-span-7">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-base font-semibold text-[#f1f4fa]">Multi-Objective Pareto Front</h3>
             <span className="text-[11px] text-[#8394b0]">{pareto.frontier.length} non-dominated / {pareto.candidates.length} evaluated</span>
@@ -263,7 +266,7 @@ export default function SimulationView({
       </div>
 
       {/* Scenario Stress Matrix */}
-      <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+      <section className="cd-card p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Operating Scenario Stress Matrix</h3>
           <span className="text-[11px] text-[#8394b0]">Analytical sensitivity sweep · Not certified FEA</span>
@@ -317,7 +320,7 @@ export default function SimulationView({
 
       {/* Conflicts & DFM */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <div className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Geometric Interference & DFM</h3>
           <div className="mt-4 space-y-3 text-sm">
             {analytical.geometric_conflicts.length === 0 ? (
@@ -336,7 +339,7 @@ export default function SimulationView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <div className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Stress Hotspots & Recommendations</h3>
           <ul className="mt-4 space-y-1.5 text-sm text-[#dce2ee]">
             {result.simulation.stress_hotspots.length === 0 ? (
@@ -395,7 +398,8 @@ export default function SimulationView({
               <button
                 type="button"
                 onClick={() => onApplyOptimization(alt)}
-                className="mt-5 w-full rounded-lg border border-[#C8A96B]/60 bg-[#C8A96B]/15 px-4 py-2 text-xs font-semibold text-[#e6cc96] transition hover:bg-[#C8A96B] hover:text-[#080c15]"
+                className="cd-btn-metallic mt-5 w-full rounded-[10px] px-4 py-2 text-xs font-semibold"
+                style={{ fontFamily: 'var(--cd-nav)' }}
               >
                 Create {alt.label.replace(' Variant', '')} Revision
               </button>

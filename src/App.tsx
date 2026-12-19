@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { MaterialType } from './lib/models.ts';
 import type { FabricationResult } from './lib/models.ts';
 import { MATERIAL_DATABASE } from './lib/materialDatabase.ts';
@@ -6,15 +6,22 @@ import type { MaterialProfile } from './lib/materialDatabase.ts';
 import { analyzeRequirements } from './lib/requirements.ts';
 import { applyOptimizationVariant } from './lib/optimizer.ts';
 import type { OptimizationAlternative } from './lib/optimizer.ts';
-import CadViewport from './components/CadViewport.tsx';
-import SimulationView from './components/SimulationView.tsx';
-import MaterialsView from './components/MaterialsView.tsx';
-import ManufacturingView from './components/ManufacturingView.tsx';
 import type { ExportFormat } from './components/ManufacturingView.tsx';
-import LibraryView from './components/LibraryView.tsx';
+import ErrorBoundary from './components/ErrorBoundary.tsx';
+import {
+  CelestialScrollProgress,
+  CloudDynastyEmblem,
+  DynastyArchitectureSection,
+} from './components/CloudDynastyBrand.tsx';
 import { formatDimensions } from './lib/units.ts';
 import type { UnitSystem } from './lib/units.ts';
 import { CAD_TEMPLATES } from './lib/cadTemplates.ts';
+
+const CadViewport = lazy(() => import('./components/CadViewport.tsx'));
+const SimulationView = lazy(() => import('./components/SimulationView.tsx'));
+const MaterialsView = lazy(() => import('./components/MaterialsView.tsx'));
+const ManufacturingView = lazy(() => import('./components/ManufacturingView.tsx'));
+const LibraryView = lazy(() => import('./components/LibraryView.tsx'));
 
 type NavSection = 'studio' | 'simulation' | 'materials' | 'manufacturing' | 'library';
 type EngineMode = 'gemini-ai' | 'parametric-core';
@@ -381,7 +388,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${item.design.design_id}_${format === 'pdf' || format === 'docx' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : format === 'scad' ? 'parametric' : format === 'cadquery' ? 'cadquery' : 'package'}.${ext}`;
+      link.download = `${item.design.design_id}_${format === 'pdf' || format === 'docx' ? 'report' : format === 'xlsx' ? 'workbook' : format === 'csv' ? 'bom' : format === 'dxf' ? 'drawing' : format === 'svg' ? 'blueprint' : format === 'gcode' ? 'toolpath' : format === 'scad' ? 'parametric' : format === 'cadquery' ? 'cadquery' : format === 'zip' ? 'engineering_bundle' : 'package'}.${ext}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -432,32 +439,36 @@ export default function App() {
   const curWall = selected?.design.components[0]?.cad?.wall_thickness_mm ?? 3.2;
 
   return (
-    <div className="min-h-screen bg-[#06080f] text-[#dce2ee]">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="border-b border-[#192338] bg-[#06080f]">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-6 py-4">
+    <div className="min-h-screen text-[#D9E0E8]">
+      <CelestialScrollProgress />
+
+      {/* Strict 3-Zone Transparent Midnight Glass Top Bar */}
+      <header className="sticky top-0 z-40 border-b border-[#252F3D]/85 bg-[#030509]/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-8 px-6 py-3.5">
           <a
             href="#studio"
             onClick={(e) => {
               e.preventDefault();
               setActiveNav('studio');
             }}
-            className="text-2xl font-semibold tracking-wide text-[#C8A96B] whitespace-nowrap shrink-0"
-            style={{ fontFamily: 'var(--font-display)' }}
+            className="inline-flex items-center gap-2.5 text-2xl font-semibold tracking-wide text-[#F4F3EF] transition hover:text-[#C8A96B] whitespace-nowrap shrink-0"
+            style={{ fontFamily: 'var(--cd-heading)' }}
           >
+            <CloudDynastyEmblem className="h-7 w-7 shrink-0" />
             Infinity Fabricator
           </a>
 
-          <nav className="hidden items-center gap-7 md:flex">
+          <nav aria-label="Primary navigation" className="hidden items-center gap-7 md:flex">
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
+                aria-current={activeNav === item.id ? 'page' : undefined}
                 onClick={() => setActiveNav(item.id)}
-                className={`border-b py-1 text-sm font-medium transition whitespace-nowrap shrink-0 ${
+                className={`cd-nav-link py-1 text-sm font-medium transition whitespace-nowrap shrink-0 ${
                   activeNav === item.id
-                    ? 'border-[#C8A96B] text-[#f1f4fa]'
-                    : 'border-transparent text-[#8fa0bc] hover:text-[#dce2ee]'
+                    ? 'text-[#F4F3EF]'
+                    : 'text-[#929CAB] hover:text-[#D9E0E8]'
                 }`}
               >
                 {item.label}
@@ -468,21 +479,24 @@ export default function App() {
           <button
             type="button"
             onClick={focusNewDesign}
-            className="rounded-lg bg-[#C8A96B] px-4 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
+            className="cd-btn-metallic rounded-[12px] px-4 py-2 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0"
+            style={{ fontFamily: 'var(--cd-nav)' }}
           >
             New Design
           </button>
         </div>
 
-        <nav className="flex items-center gap-5 overflow-x-auto border-t border-[#141d30] px-6 py-2 md:hidden">
+        <nav aria-label="Mobile navigation" className="flex items-center gap-5 overflow-x-auto border-t border-[#252F3D]/60 px-6 py-2 md:hidden">
           {navItems.map((item) => (
             <button
               key={item.id}
               type="button"
+              aria-current={activeNav === item.id ? 'page' : undefined}
               onClick={() => setActiveNav(item.id)}
               className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                activeNav === item.id ? 'text-[#C8A96B]' : 'text-[#8fa0bc]'
+                activeNav === item.id ? 'text-[#C8A96B]' : 'text-[#929CAB]'
               }`}
+              style={{ fontFamily: 'var(--cd-nav)' }}
             >
               {item.label}
             </button>
@@ -492,32 +506,44 @@ export default function App() {
 
       <main className="mx-auto max-w-[1440px] px-6 py-8">
         {activeNav === 'studio' && (
-          <div className="space-y-8">
+          <div className="cd-reveal space-y-8">
             <section className="space-y-5">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div className="max-w-2xl">
+                  <p
+                    className="text-xs tracking-[0.2em] text-[#AAB7C8]"
+                    style={{ fontFamily: 'var(--cd-label)' }}
+                  >
+                    Cloud Dynasty · Infinity Fabricator
+                  </p>
                   <h1
-                    className="text-4xl font-semibold leading-tight tracking-tight text-[#f1f4fa] sm:text-5xl"
-                    style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
+                    className="mt-2 text-4xl font-semibold leading-tight tracking-tight text-[#F4F3EF] sm:text-5xl"
+                    style={{ fontFamily: 'var(--cd-heading)', textWrap: 'balance' }}
                   >
                     AI That Builds the Physical World
                   </h1>
-                  <p className="mt-2 text-sm leading-relaxed text-[#98a8c2]">
-                    Cloud Dynasty · Beyond Boundaries. Beyond Time. From natural language to parametric CAD, analytical engineering checks, material intelligence, and manufacturing plans.
+                  <p className="mt-2 text-sm leading-relaxed text-[#929CAB]">
+                    <span
+                      className="italic text-[#C8A96B]"
+                      style={{ fontFamily: 'var(--cd-display)', fontSize: '1.08rem' }}
+                    >
+                      Beyond Boundaries. Beyond Time.
+                    </span>{' '}
+                    From natural language to parametric CAD, analytical engineering checks, material intelligence, and manufacturing plans.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-0.5 rounded-lg border border-[#1f2c48] bg-[#0b1120] p-1 shrink-0">
+                <div className="flex items-center gap-0.5 rounded-[12px] border border-[#252F3D] bg-[#080F1D] p-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       setEngineMode('parametric-core');
                       setError(null);
                     }}
-                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
+                    className={`rounded-[9px] px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
                       engineMode === 'parametric-core'
-                        ? 'bg-[#1a2640] text-[#f1f4fa]'
-                        : 'text-[#8394b0] hover:text-[#dce2ee]'
+                        ? 'bg-[#101827] text-[#F4F3EF] border border-[#252F3D]'
+                        : 'text-[#929CAB] hover:text-[#D9E0E8]'
                     }`}
                   >
                     Parametric Core
@@ -528,10 +554,10 @@ export default function App() {
                       setEngineMode('gemini-ai');
                       setError(null);
                     }}
-                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
+                    className={`rounded-[9px] px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
                       engineMode === 'gemini-ai'
-                        ? 'bg-[#C8A96B] text-[#080c15]'
-                        : 'text-[#8394b0] hover:text-[#dce2ee]'
+                        ? 'bg-[#C8A96B] text-[#030509]'
+                        : 'text-[#929CAB] hover:text-[#D9E0E8]'
                     }`}
                   >
                     {aiConfigured ? 'Gemini AI' : 'Gemini AI (Key Req.)'}
@@ -541,7 +567,7 @@ export default function App() {
 
               <form
                 onSubmit={handleGenerate}
-                className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-5"
+                className="cd-card p-5"
               >
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                   <div className="lg:col-span-7">
@@ -555,7 +581,7 @@ export default function App() {
                       value={idea}
                       onChange={(e) => setIdea(e.target.value)}
                       placeholder="Describe an object, dimensions, material, environment, and load..."
-                      className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-4 py-2.5 text-sm text-[#eef2f9] placeholder-[#657591] focus:border-[#C8A96B] focus:outline-none"
+                      className="w-full rounded-[10px] border border-[#252F3D] bg-[#030509]/90 px-4 py-2.5 text-sm text-[#F4F3EF] placeholder-[#929CAB]/75 focus:border-[#C8A96B] focus:outline-none"
                     />
                   </div>
                   <div className="lg:col-span-3">
@@ -568,14 +594,15 @@ export default function App() {
                       value={designName}
                       onChange={(e) => setDesignName(e.target.value)}
                       placeholder="Optional design title"
-                      className="w-full rounded-lg border border-[#263657] bg-[#070b14] px-4 py-2.5 text-sm text-[#eef2f9] placeholder-[#657591] focus:border-[#315D91] focus:outline-none"
+                      className="w-full rounded-[10px] border border-[#252F3D] bg-[#030509]/90 px-4 py-2.5 text-sm text-[#F4F3EF] placeholder-[#929CAB]/75 focus:border-[#315D91] focus:outline-none"
                     />
                   </div>
                   <div className="lg:col-span-2">
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full rounded-lg bg-[#C8A96B] px-5 py-2.5 text-sm font-semibold text-[#080c15] transition hover:bg-[#d8bc82] disabled:opacity-60 whitespace-nowrap shrink-0"
+                      className="w-full rounded-[10px] bg-[#C8A96B] px-5 py-2.5 text-sm font-semibold text-[#030509] transition hover:bg-[#d8bc82] disabled:opacity-60 whitespace-nowrap shrink-0"
+                      style={{ fontFamily: 'var(--cd-nav)' }}
                     >
                       {submitting ? 'Generating...' : 'Generate Design'}
                     </button>
@@ -593,7 +620,7 @@ export default function App() {
                 )}
 
                 <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-[#7888a3]">Templates:</span>
+                  <span className="text-[#929CAB]">Templates:</span>
                   {CAD_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.id}
@@ -603,12 +630,12 @@ export default function App() {
                         setDesignName(tpl.title);
                         setError(null);
                       }}
-                      className="rounded-md border border-[#233252] bg-[#0b1324] px-2.5 py-1 text-[#C8A96B] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
+                      className="rounded-[10px] border border-[#252F3D] bg-[#080F1D] px-2.5 py-1 text-[#C8A96B] transition hover:border-[#C8A96B] hover:text-[#F4F3EF] whitespace-nowrap shrink-0"
                     >
                       {tpl.label}
                     </button>
                   ))}
-                  <span className="ml-2 text-[#7888a3]">Demos:</span>
+                  <span className="ml-2 text-[#929CAB]">Demos:</span>
                   {demos.map((demo, idx) => (
                     <button
                       key={demo}
@@ -618,7 +645,7 @@ export default function App() {
                         setDesignName('');
                         setError(null);
                       }}
-                      className="rounded-md border border-[#1f2c48] bg-[#080d18] px-2.5 py-1 text-[#b5c2d9] transition hover:border-[#C8A96B] hover:text-white whitespace-nowrap shrink-0"
+                      className="rounded-[10px] border border-[#252F3D] bg-[#030509]/80 px-2.5 py-1 text-[#AAB7C8] transition hover:border-[#AAB7C8] hover:text-[#F4F3EF] whitespace-nowrap shrink-0"
                     >
                       {['Phone Stand', 'Sensor Bracket', 'Gearbox Housing', 'Resin Pendant', 'IoT Enclosure'][idx] ?? `Demo ${idx + 1}`}
                     </button>
@@ -643,12 +670,22 @@ export default function App() {
               </div>
             ) : (
               <>
-                <CadViewport
-                  result={selected}
-                  selectedComponentIndex={selectedComponentIndex}
-                  onSelectComponent={setSelectedComponentIndex}
-                  unitSystem={unitSystem}
-                />
+                <ErrorBoundary fallbackTitle="3D CAD Viewport encountered an error">
+                  <Suspense
+                    fallback={
+                      <div className="flex h-[560px] items-center justify-center rounded-xl border border-[#1f2c48] bg-[#060912] text-sm text-[#8fa0bc]">
+                        Loading 3D viewport...
+                      </div>
+                    }
+                  >
+                    <CadViewport
+                      result={selected}
+                      selectedComponentIndex={selectedComponentIndex}
+                      onSelectComponent={setSelectedComponentIndex}
+                      unitSystem={unitSystem}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
 
                 {/* Key Metrics Strip + Live Parameter Editor Toggle */}
                 <div className="flex flex-wrap items-center justify-between gap-6 border-y border-[#1b273e] py-5">
@@ -786,6 +823,7 @@ export default function App() {
                     <form onSubmit={(e) => void handleRefine(e)} className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2 border-t border-[#1c2840] pt-4">
                       <input
                         type="text"
+                        aria-label="Refine active design instruction"
                         value={refineText}
                         onChange={(e) => setRefineText(e.target.value)}
                         placeholder='Refine active design, e.g. "20% wider in Aluminum, walls 4.5mm"'
@@ -822,16 +860,21 @@ export default function App() {
 
                 {/* Component Breakdown + Recent Designs */}
                 <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-                  <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-8">
+                  <div className="cd-card p-6 lg:col-span-8">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <h2 className="text-base font-semibold text-[#f1f4fa]">Assembly Components</h2>
-                      <p className="text-xs text-[#8394b0]">
+                      <h2
+                        className="text-xl font-semibold text-[#F4F3EF]"
+                        style={{ fontFamily: 'var(--cd-heading)' }}
+                      >
+                        Assembly Components
+                      </h2>
+                      <p className="text-xs text-[#929CAB]">
                         Select a row to highlight the part in the 3D viewport
                       </p>
                     </div>
                     <div className="mt-4 overflow-x-auto">
                       <table className="w-full text-left text-sm">
-                        <thead className="border-b border-[#1c2840] text-xs text-[#8394b0]">
+                        <thead className="border-b border-[#252F3D] text-xs text-[#929CAB]">
                           <tr>
                             <th className="py-2.5 pr-4 font-medium">Order</th>
                             <th className="py-2.5 pr-4 font-medium">Component</th>
@@ -841,30 +884,38 @@ export default function App() {
                             <th className="py-2.5 font-medium text-right">Qty</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#162034]">
+                        <tbody className="divide-y divide-[#252F3D]/55">
                           {selected.design.components.map((comp, idx) => {
                             const isSel = selectedComponentIndex === idx;
                             return (
                               <tr
                                 key={`${comp.name}-${idx}`}
+                                tabIndex={0}
+                                aria-selected={isSel}
                                 onClick={() => setSelectedComponentIndex(isSel ? null : idx)}
-                                className={`cursor-pointer transition ${
-                                  isSel ? 'bg-[#17223a]' : 'hover:bg-[#10182b]'
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setSelectedComponentIndex(isSel ? null : idx);
+                                  }
+                                }}
+                                className={`cursor-pointer transition focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#C8A96B] ${
+                                  isSel ? 'bg-[#101827]' : 'hover:bg-[#101827]/70'
                                 }`}
                               >
-                                <td className="py-3 pr-4 text-xs text-[#C8A96B] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                                <td className="py-3 pr-4 text-xs text-[#C8A96B] tabular-nums" style={{ fontFamily: 'var(--cd-label)' }}>
                                   {comp.assembly_order}
                                 </td>
                                 <td className="py-3 pr-4">
-                                  <p className="font-medium text-[#f1f4fa]">{comp.name}</p>
-                                  <p className="mt-0.5 text-xs text-[#8394b0]">{comp.description}</p>
+                                  <p className="font-medium text-[#F4F3EF]">{comp.name}</p>
+                                  <p className="mt-0.5 text-xs text-[#929CAB]">{comp.description}</p>
                                 </td>
-                                <td className="py-3 pr-4 text-[#dce2ee]">{comp.material}</td>
-                                <td className="py-3 pr-4 text-[#a8b6cc]">{comp.process}</td>
-                                <td className="py-3 pr-4 text-right text-xs text-[#b7c5dc] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                                <td className="py-3 pr-4 text-[#D9E0E8]">{comp.material}</td>
+                                <td className="py-3 pr-4 text-[#AAB7C8]">{comp.process}</td>
+                                <td className="py-3 pr-4 text-right text-xs text-[#D9E0E8] tabular-nums" style={{ fontFamily: 'var(--cd-label)' }}>
                                   {formatDims(comp.dimensions_mm)}
                                 </td>
-                                <td className="py-3 text-right text-[#f1f4fa] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                                <td className="py-3 text-right text-[#F4F3EF] tabular-nums" style={{ fontFamily: 'var(--cd-label)' }}>
                                   {comp.quantity}
                                 </td>
                               </tr>
@@ -875,9 +926,14 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-4">
+                  <div className="cd-card p-6 lg:col-span-4">
                     <div className="flex items-baseline justify-between gap-2">
-                      <h2 className="text-base font-semibold text-[#f1f4fa]">Recent Designs</h2>
+                      <h2
+                        className="text-xl font-semibold text-[#F4F3EF]"
+                        style={{ fontFamily: 'var(--cd-heading)' }}
+                      >
+                        Recent Designs
+                      </h2>
                       <button
                         type="button"
                         onClick={() => setActiveNav('library')}
@@ -886,7 +942,7 @@ export default function App() {
                         View all
                       </button>
                     </div>
-                    <ul className="mt-4 divide-y divide-[#162034]">
+                    <ul className="mt-4 divide-y divide-[#252F3D]/55">
                       {history.slice(0, 5).map((item) => {
                         const active = item.design.design_id === selected.design.design_id;
                         return (
@@ -897,17 +953,17 @@ export default function App() {
                                 setSelectedId(item.design.design_id);
                                 setSelectedComponentIndex(null);
                               }}
-                              className="flex w-full items-center justify-between gap-3 py-3 text-left transition hover:text-white"
+                              className="flex w-full items-center justify-between gap-3 py-3 text-left transition hover:text-[#F4F3EF]"
                             >
                               <div className="min-w-0">
-                                <p className={`truncate text-sm font-medium ${active ? 'text-[#C8A96B]' : 'text-[#dce2ee]'}`}>
+                                <p className={`truncate text-sm font-medium ${active ? 'text-[#C8A96B]' : 'text-[#D9E0E8]'}`}>
                                   {item.design.title}
                                 </p>
-                                <p className="mt-0.5 text-xs text-[#7f8fa8]">
+                                <p className="mt-0.5 text-xs text-[#929CAB]">
                                   {item.design.components[0]?.material ?? 'PLA'} · {item.design.components.length} parts
                                 </p>
                               </div>
-                              <span className="text-xs text-[#98a8c2] tabular-nums shrink-0" style={{ fontFamily: 'var(--font-mono)' }}>
+                              <span className="text-xs text-[#AAB7C8] tabular-nums shrink-0" style={{ fontFamily: 'var(--cd-label)' }}>
                                 ${item.plan.estimated_total_cost_usd.toFixed(2)}
                               </span>
                             </button>
@@ -919,55 +975,120 @@ export default function App() {
                 </div>
               </>
             )}
+
+            <DynastyArchitectureSection
+              onNavigate={(section) => setActiveNav(section)}
+              onFocusPrompt={focusNewDesign}
+            />
           </div>
         )}
 
-        {activeNav === 'simulation' && selected && (
-          <SimulationView
-            result={selected}
-            customMaterials={customMaterials}
-            unitSystem={unitSystem}
-            onApplyOptimization={handleApplyOptimization}
-          />
-        )}
+        {activeNav !== 'studio' && (
+          <ErrorBoundary>
+            <Suspense
+              fallback={
+                <div className="cd-card flex min-h-[320px] items-center justify-center text-sm text-[#929CAB]">
+                  Loading workspace view...
+                </div>
+              }
+            >
+              <div className="cd-reveal">
+                {activeNav === 'simulation' && selected && (
+                  <SimulationView
+                    result={selected}
+                    customMaterials={customMaterials}
+                    unitSystem={unitSystem}
+                    onApplyOptimization={handleApplyOptimization}
+                  />
+                )}
 
-        {activeNav === 'materials' && (
-          <MaterialsView
-            materials={allMaterials}
-            onAddCustomMaterial={handleAddCustomMaterial}
-          />
-        )}
+                {activeNav === 'materials' && (
+                  <MaterialsView
+                    materials={allMaterials}
+                    onAddCustomMaterial={handleAddCustomMaterial}
+                  />
+                )}
 
-        {activeNav === 'manufacturing' && selected && (
-          <ManufacturingView
-            result={selected}
-            aiConfigured={aiConfigured}
-            onExport={(item, format) => void handleExport(item, format)}
-          />
-        )}
+                {activeNav === 'manufacturing' && selected && (
+                  <ManufacturingView
+                    result={selected}
+                    customMaterials={customMaterials}
+                    aiConfigured={aiConfigured}
+                    onExport={(item, format) => void handleExport(item, format)}
+                    onLaunchStarter={(starterIdea) => {
+                      setIdea(starterIdea);
+                      setActiveNav('studio');
+                    }}
+                  />
+                )}
 
-        {activeNav === 'library' && (
-          <LibraryView
-            history={history}
-            activeId={selected?.design.design_id ?? null}
-            onOpenDesign={(id) => {
-              setSelectedId(id);
-              setSelectedComponentIndex(null);
-              setActiveNav('studio');
-            }}
-            onDuplicate={handleDuplicate}
-            onDelete={(id) => void handleDelete(id)}
-            onImportBundle={handleImportBundle}
-          />
+                {activeNav === 'library' && (
+                  <LibraryView
+                    history={history}
+                    activeId={selected?.design.design_id ?? null}
+                    onOpenDesign={(id) => {
+                      setSelectedId(id);
+                      setSelectedComponentIndex(null);
+                      setActiveNav('studio');
+                    }}
+                    onDuplicate={handleDuplicate}
+                    onDelete={(id) => void handleDelete(id)}
+                    onImportBundle={handleImportBundle}
+                  />
+                )}
+              </div>
+            </Suspense>
+          </ErrorBoundary>
         )}
       </main>
 
-      <footer className="mt-16 border-t border-[#162034] py-8">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 text-xs text-[#7c8ca6]">
-          <p>Cloud Dynasty — Infinity Fabricator · Beyond Boundaries. Beyond Time.</p>
-          <p>
-            Prototype engineering platform. Obtain certified engineering review prior to physical production.
-          </p>
+      {/* Monumental Cloud Dynasty Footer */}
+      <footer className="mt-24 border-t border-[#252F3D] bg-[#030509] py-14">
+        <div className="mx-auto max-w-[1440px] px-6">
+          <div className="flex flex-col items-start justify-between gap-8 border-b border-[#252F3D]/70 pb-10 lg:flex-row lg:items-end">
+            <div>
+              <div className="flex items-center gap-3">
+                <CloudDynastyEmblem className="h-9 w-9 shrink-0" />
+                <p
+                  className="text-xs tracking-[0.22em] text-[#AAB7C8]"
+                  style={{ fontFamily: 'var(--cd-label)' }}
+                >
+                  The Dynasty Manifesto
+                </p>
+              </div>
+              <p
+                className="mt-4 text-4xl font-semibold tracking-[0.14em] text-[#F4F3EF] sm:text-6xl"
+                style={{ fontFamily: 'var(--cd-heading)' }}
+              >
+                CLOUD DYNASTY
+              </p>
+              <p
+                className="mt-2 text-xl italic text-[#C8A96B]"
+                style={{ fontFamily: 'var(--cd-display)' }}
+              >
+                Beyond Boundaries. Beyond Time.
+              </p>
+            </div>
+
+            <div className="max-w-md space-y-2 text-xs text-[#929CAB] lg:text-right">
+              <p
+                className="tracking-[0.14em] text-[#D9E0E8]"
+                style={{ fontFamily: 'var(--cd-label)' }}
+              >
+                Built on Vision · United by Purpose · Defined by Infinity
+              </p>
+              <p className="leading-relaxed">
+                An Empire of Infinite Possibilities. Born Beyond the Ordinary.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#929CAB]">
+            <p>Infinity Fabricator — A Cloud Dynasty Engineering Ecosystem</p>
+            <p>
+              Prototype engineering platform. Obtain certified engineering review prior to physical production.
+            </p>
+          </div>
         </div>
       </footer>
     </div>

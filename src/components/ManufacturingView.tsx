@@ -4,18 +4,24 @@ import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from '../lib/machines.ts';
 import { calculateCostBreakdown } from '../lib/engineeringPhysics.ts';
 import { validateGcode } from '../lib/gcodeValidator.ts';
 import { runEngineeringPipeline } from '../lib/agentOrchestrator.ts';
+import { runThreeLevelAudit } from '../lib/auditEngine.ts';
+import { buildEngineeringKnowledgeGraph } from '../lib/knowledgeGraph.ts';
 import { EXTERNAL_INTEGRATIONS } from '../lib/integrations.ts';
+import TeamsDirectory from './TeamsDirectory.tsx';
+import type { MaterialProfile } from '../lib/materialDatabase.ts';
 import type { FabricationResult } from '../lib/models.ts';
 
-export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'docx' | 'dxf' | 'svg' | 'pdf' | 'scad' | 'cadquery';
+export type ExportFormat = 'json' | 'md' | 'txt' | 'gcode' | 'csv' | 'xlsx' | 'docx' | 'dxf' | 'svg' | 'pdf' | 'scad' | 'cadquery' | 'zip';
 
 interface ManufacturingViewProps {
   result: FabricationResult;
+  customMaterials?: MaterialProfile[];
   aiConfigured: boolean;
   onExport: (result: FabricationResult, format: ExportFormat) => void;
+  onLaunchStarter?: (idea: string) => void;
 }
 
-export default function ManufacturingView({ result, aiConfigured, onExport }: ManufacturingViewProps) {
+export default function ManufacturingView({ result, customMaterials = [], aiConfigured, onExport, onLaunchStarter }: ManufacturingViewProps) {
   const { design, plan } = result;
   const designId = design.design_id;
   const [machineId, setMachineId] = useState(DEFAULT_MACHINE_PROFILES[0].id);
@@ -34,22 +40,45 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
     [plan.gcode_preview, machine],
   );
   const pipeline = useMemo(
-    () => runEngineeringPipeline(result, machine.id),
-    [result, machine.id],
+    () => runEngineeringPipeline(result, machine.id, customMaterials),
+    [result, machine.id, customMaterials],
   );
+  const audit = useMemo(
+    () => runThreeLevelAudit(result, machine.id, customMaterials),
+    [result, machine.id, customMaterials],
+  );
+  const kg = useMemo(
+    () => buildEngineeringKnowledgeGraph(result, machine.id, customMaterials),
+    [result, machine.id, customMaterials],
+  );
+
+  function downloadMermaid() {
+    const blob = new Blob([kg.mermaid], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${designId}_knowledge_graph.mmd`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   return (
     <div className="space-y-8">
       {/* Header + Export Center */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2c48] pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#252F3D] pb-5">
         <div>
+          <p className="text-xs tracking-[0.2em] text-[#AAB7C8]" style={{ fontFamily: 'var(--cd-label)' }}>
+            03 · The Empire &amp; 07 · The Connection
+          </p>
           <h2
-            className="text-3xl font-semibold text-[#f1f4fa]"
-            style={{ fontFamily: 'var(--font-display)' }}
+            className="mt-1 text-3xl font-semibold text-[#F4F3EF]"
+            style={{ fontFamily: 'var(--cd-heading)' }}
           >
             Manufacturing Planner & Export Center
           </h2>
-          <p className="mt-1 text-sm text-[#98a8c2] tabular-nums">
+          <p className="mt-1 text-sm text-[#929CAB] tabular-nums">
             {design.title} · {plan.estimated_total_time_hours.toFixed(1)} h · {cost.energy_kwh_est} kWh est.
           </p>
         </div>
@@ -57,8 +86,17 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => onExport(result, 'zip')}
+            className="inline-flex items-center gap-1.5 rounded-[12px] bg-[#C8A96B] px-3.5 py-2 text-xs font-semibold text-[#030509] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
+            style={{ fontFamily: 'var(--cd-nav)' }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Full Bundle (.zip)
+          </button>
+          <button
+            type="button"
             onClick={() => onExport(result, 'pdf')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#C8A96B] px-3.5 py-2 text-xs font-semibold text-[#080c15] transition hover:bg-[#d8bc82] whitespace-nowrap shrink-0"
+            className="cd-btn-metallic inline-flex items-center gap-1.5 rounded-[12px] px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
             PDF Report
@@ -137,7 +175,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
       </div>
 
       {/* Machine Profile & DFM Fit Check */}
-      <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+      <section className="cd-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="text-base font-semibold text-[#f1f4fa]">Machine Profile & Envelope Check</h3>
@@ -146,6 +184,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
             </p>
           </div>
           <select
+            aria-label="Select target machine profile"
             value={machineId}
             onChange={(e) => setMachineId(e.target.value)}
             className="rounded-lg border border-[#263657] bg-[#070b14] px-3 py-2 text-xs text-[#f1f4fa] focus:border-[#C8A96B] focus:outline-none"
@@ -186,7 +225,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
 
       {/* Cost Breakdown & Batch Tiers */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <section className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Unit Cost Breakdown</h3>
           <dl className="mt-4 space-y-2.5 text-sm tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             <div className="flex justify-between">
@@ -212,7 +251,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
           </dl>
         </section>
 
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <section className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Batch Production Estimate</h3>
           <table className="mt-4 w-full text-left text-sm tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             <thead className="border-b border-[#1c2840] text-xs text-[#8394b0]" style={{ fontFamily: 'var(--font-sans)' }}>
@@ -239,14 +278,14 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
 
       {/* Process Sequence & Robotic Instructions */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <section className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Process Sequence</h3>
           <ol className="mt-4 space-y-2 text-sm text-[#b7c5dc]">
             {plan.process_sequence.map((step) => <li key={step}>{step}</li>)}
           </ol>
         </section>
 
-        <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <section className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Robotic Workcell Instructions</h3>
           <ol className="mt-4 space-y-2 text-sm text-[#b7c5dc]">
             {plan.robotic_instructions.map((inst, idx) => (
@@ -263,7 +302,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
 
       {/* G-Code Preview + Safety */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6 lg:col-span-5">
+        <div className="cd-card p-6 lg:col-span-5">
           <h3 className="text-base font-semibold text-[#f1f4fa]">Safety & Quality Gates</h3>
           <ul className="mt-3 space-y-1.5 text-sm text-[#b7c5dc]">
             {plan.safety_notes.map((s) => <li key={s}>• {s}</li>)}
@@ -301,7 +340,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
 
       {/* External Solver / CAD / Slicer Adapters & Multi-Agent Architecture */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <div className="cd-card p-6">
           <h3 className="text-base font-semibold text-[#f1f4fa]">External Tool Adapters</h3>
           <p className="mt-1 text-xs text-[#8fa0bc]">
             Modular boundaries prepared for native CAD kernels, FEM solvers, and CLI slicers.
@@ -321,7 +360,7 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
           </ul>
         </div>
 
-        <div className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+        <div className="cd-card p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-base font-semibold text-[#f1f4fa]">10-Stage Pipeline Execution</h3>
             <span className="text-[11px] text-[#8394b0] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
@@ -353,8 +392,74 @@ export default function ManufacturingView({ result, aiConfigured, onExport }: Ma
         </div>
       </section>
 
+      {/* Independent 3-Level Audit & Engineering Knowledge Graph */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="cd-card p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-semibold text-[#f1f4fa]">3-Level Prototype Audit</h3>
+            <span className="text-xs font-medium text-[#C8A96B] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+              {audit.prototype_readiness_pct}% review checks · {audit.summary.unverified} unverified
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-[#7f8fa8]">{audit.disclaimer}</p>
+          <ul className="mt-4 divide-y divide-[#172136] text-xs">
+            {audit.findings.map((f) => (
+              <li key={f.id} className="flex items-start justify-between gap-3 py-2">
+                <div className="min-w-0">
+                  <span className="font-medium text-[#dce2ee]">
+                    [{f.level.toUpperCase()}] {f.title}
+                  </span>
+                  <p className="mt-0.5 text-[#8394b0]">{f.evidence}</p>
+                </div>
+                <span
+                  className={`whitespace-nowrap shrink-0 uppercase text-[10px] ${
+                    f.status === 'passed'
+                      ? 'text-[#C8A96B]'
+                      : f.status === 'failed'
+                        ? 'text-red-300'
+                        : f.status === 'unverified'
+                          ? 'text-[#98a8c2]'
+                          : 'text-[#8bb8ee]'
+                  }`}
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {f.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="cd-card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-[#f1f4fa]">Traceability Knowledge Graph</h3>
+              <p className="mt-0.5 text-[11px] text-[#8394b0] tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                {kg.nodes.length} nodes · {kg.edges.length} directed relationships
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={downloadMermaid}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3b5e] bg-[#0f172a] px-3 py-1.5 text-xs font-medium text-[#dce2ee] hover:border-[#C8A96B] whitespace-nowrap shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Mermaid (.mmd)
+            </button>
+          </div>
+          <pre
+            className="mt-4 max-h-[290px] overflow-auto rounded-lg bg-[#05080f] p-4 text-[11px] leading-5 text-[#a8b6cc]"
+            style={{ fontFamily: 'var(--font-mono)' }}
+          >
+            {kg.mermaid}
+          </pre>
+        </div>
+      </section>
+
+      <TeamsDirectory result={result} onLaunchStarter={onLaunchStarter} />
+
       {/* System Settings & REST API Reference */}
-      <section className="rounded-xl border border-[#1f2c48] bg-[#0b1120] p-6">
+      <section className="cd-card p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="text-base font-semibold text-[#f1f4fa]">System Settings & API Specification</h3>

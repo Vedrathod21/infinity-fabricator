@@ -5,6 +5,7 @@ import { calculateCostBreakdown, runAnalyticalEvaluation } from './engineeringPh
 import { computeParetoFront } from './paretoOptimizer.ts';
 import { DEFAULT_MACHINE_PROFILES, checkMachineFit } from './machines.ts';
 import { validateGcode } from './gcodeValidator.ts';
+import type { MaterialProfile } from './materialDatabase.ts';
 import type { FabricationResult } from './models.ts';
 
 export type AgentStageStatus = 'passed' | 'warning' | 'blocked';
@@ -54,11 +55,13 @@ function runStage(
 export function runEngineeringPipeline(
   result: FabricationResult,
   machineId = 'fdm_desktop_250',
+  customMaterials: MaterialProfile[] = [],
 ): PipelineRunReport {
   const totalStart = performance.now();
   const machine =
     DEFAULT_MACHINE_PROFILES.find((m) => m.id === machineId) ?? DEFAULT_MACHINE_PROFILES[0];
-  const primaryMat = getMaterialProfile(result.design.components[0]?.material ?? 'PLA');
+  const primaryMat = getMaterialProfile(result.design.components[0]?.material ?? 'PLA', customMaterials);
+  const analytical = runAnalyticalEvaluation(result, { customMaterials });
 
   const stages: AgentStageExecution[] = [
     runStage('requirements', 'Requirement Analysis Agent', 'deterministic', () => {
@@ -84,7 +87,7 @@ export function runEngineeringPipeline(
       },
     })),
     runStage('cad', 'CAD Generation Agent', 'deterministic', () => {
-      const mp = computeMassProperties(result);
+      const mp = computeMassProperties(result, customMaterials);
       return {
         status: mp.total_volume_cm3 > 0 ? 'passed' : 'blocked',
         summary: `Assembly volume ${mp.total_volume_cm3} cm³, mass ${mp.total_mass_g} g, area ${mp.total_surface_area_cm2} cm².`,
@@ -105,24 +108,22 @@ export function runEngineeringPipeline(
       },
     })),
     runStage('structural', 'Structural Analysis Agent', 'deterministic', () => {
-      const m = runAnalyticalEvaluation(result);
       return {
-        status: m.factor_of_safety >= 1.5 ? 'passed' : m.factor_of_safety >= 1.0 ? 'warning' : 'blocked',
-        summary: `Analytical FoS ${m.factor_of_safety.toFixed(2)}×, peak stress ${m.max_bending_stress_mpa} MPa, 1st mode ${m.natural_frequency_hz} Hz.`,
+        status: analytical.factor_of_safety >= 1.5 ? 'passed' : analytical.factor_of_safety >= 1.0 ? 'warning' : 'blocked',
+        summary: `Analytical FoS ${analytical.factor_of_safety.toFixed(2)}×, peak stress ${analytical.max_bending_stress_mpa} MPa, 1st mode ${analytical.natural_frequency_hz} Hz.`,
         outputs: {
-          safety_factor: m.factor_of_safety,
-          peak_stress_mpa: m.max_bending_stress_mpa,
-          natural_freq_hz: m.natural_frequency_hz,
+          safety_factor: analytical.factor_of_safety,
+          peak_stress_mpa: analytical.max_bending_stress_mpa,
+          natural_freq_hz: analytical.natural_frequency_hz,
         },
       };
     }),
     runStage('thermal', 'Thermal Analysis Agent', 'deterministic', () => {
-      const m = runAnalyticalEvaluation(result);
       return {
-        status: m.thermal_margin_c >= 25 ? 'passed' : m.thermal_margin_c >= 10 ? 'warning' : 'blocked',
-        summary: `Thermal margin ${m.thermal_margin_c}°C above 25°C ambient baseline.`,
+        status: analytical.thermal_margin_c >= 25 ? 'passed' : analytical.thermal_margin_c >= 10 ? 'warning' : 'blocked',
+        summary: `Thermal margin ${analytical.thermal_margin_c}°C above 25°C ambient baseline.`,
         outputs: {
-          thermal_margin_c: m.thermal_margin_c,
+          thermal_margin_c: analytical.thermal_margin_c,
           max_operating_temp_c: primaryMat.max_operating_temp_c,
         },
       };
@@ -155,16 +156,15 @@ export function runEngineeringPipeline(
       };
     }),
     runStage('validation', 'Design Validation Agent', 'deterministic', () => {
-      const m = runAnalyticalEvaluation(result);
       const gc = validateGcode(result.plan.gcode_preview ?? '', machine);
-      const hasIssues = m.geometric_conflicts.length > 0 || !gc.safe_to_preview;
+      const hasIssues = analytical.geometric_conflicts.length > 0 || !gc.safe_to_preview;
       return {
         status: !gc.safe_to_preview ? 'blocked' : hasIssues ? 'warning' : 'passed',
-        summary: `Conflicts: ${m.geometric_conflicts.length} · G-code safe preview: ${gc.safe_to_preview ? 'yes' : 'no'}.`,
+        summary: `Conflicts: ${analytical.geometric_conflicts.length} · G-code safe preview: ${gc.safe_to_preview ? 'yes' : 'no'}.`,
         outputs: {
-          geometric_conflicts: m.geometric_conflicts.length,
+          geometric_conflicts: analytical.geometric_conflicts.length,
           gcode_safe_preview: gc.safe_to_preview,
-          dfa_score: m.dfa_score,
+          dfa_score: analytical.dfa_score,
         },
       };
     }),
